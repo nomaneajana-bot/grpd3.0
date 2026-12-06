@@ -66,6 +66,7 @@ import {
     removeJoinedSession,
     upsertJoinedSession,
 } from "../../lib/joinedSessionsStore";
+import { isMockEnabled } from "../../lib/api/mode";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { Toast } from "../../components/ui/Toast";
 import { useToast } from "../../hooks/useToast";
@@ -633,8 +634,13 @@ export default function SessionScreen() {
     return () => animation.stop();
   }, [pulseAnim, session?.recommendedGroupId]);
 
+  // `isCustom` marks outings created in the app. In connected mode those live
+  // on the server too, so only skip the roster fetch for device-only (mock)
+  // custom outings.
+  const isLocalOnlyOuting = Boolean(session?.isCustom) && isMockEnabled();
+
   const loadParticipantsList = useCallback(async () => {
-    if (!session || session.isCustom) return;
+    if (!session || isLocalOnlyOuting) return;
     setParticipantsLoading(true);
     setParticipantsError(null);
     try {
@@ -658,16 +664,17 @@ export default function SessionScreen() {
     } finally {
       setParticipantsLoading(false);
     }
-  }, [session]);
+  }, [session, isLocalOnlyOuting]);
 
+  // Load on open (not only on the Coureurs tab) so the "N inscrits" count on
+  // the main tab reflects the server roster.
   useEffect(() => {
-    if (sessionDetailTab !== "runners") return;
-    if (!session || session.isCustom) return;
+    if (!session || isLocalOnlyOuting) return;
     if (participantsData !== null || participantsError !== null) return;
     void loadParticipantsList();
   }, [
-    sessionDetailTab,
     session,
+    isLocalOnlyOuting,
     participantsData,
     participantsError,
     loadParticipantsList,
@@ -861,6 +868,7 @@ export default function SessionScreen() {
       await upsertJoinedSession(session.id, storedGroupId);
       setJoinedGroupId(hasPaceGroups ? storedGroupId : null);
       setHasStoredJoin(true);
+      if (apiJoined) void loadParticipantsList();
       if (!opts?.silentToast) {
         showToast(
           apiJoined
@@ -1117,6 +1125,7 @@ export default function SessionScreen() {
         session.recommendedGroupId || session.paceGroups[0]?.id || null;
       setSelectedGroupId(defaultId);
       setShowLeaveModal(false);
+      if (apiSucceeded) void loadParticipantsList();
       showToast(
         isServerSession && !apiSucceeded
           ? "Participation annulée sur cet appareil."

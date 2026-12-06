@@ -11,6 +11,7 @@ import * as routeModuleMemberGroup from "../../app/api/v1/clubs/[id]/member-grou
 import * as routeModule2 from "../../app/api/v1/clubs/resolve/route";
 import * as routeModule3 from "../../app/api/v1/clubs/join/route";
 import * as routeModule4 from "../../app/api/v1/clubs/join-by-code/route";
+import * as routeModuleClubSearch from "../../app/api/v1/clubs/search/route";
 import * as routeModule5 from "../../app/api/v1/sessions/route";
 import * as routeModule6 from "../../app/api/v1/me/memberships/route";
 import * as routeModule7 from "../../app/api/v1/me/sessions/route";
@@ -68,6 +69,7 @@ const STATIC_ROUTES: Record<string, RouteMatch> = Object.fromEntries([
   staticRoute("clubs/resolve", async () => routeModule2),
   staticRoute("clubs/join", async () => routeModule3),
   staticRoute("clubs/join-by-code", async () => routeModule4),
+  staticRoute("clubs/search", async () => routeModuleClubSearch),
   staticRoute("sessions", async () => routeModule5),
   staticRoute("me/memberships", async () => routeModule6),
   staticRoute("me/sessions", async () => routeModule7),

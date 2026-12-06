@@ -294,7 +294,10 @@ export async function createSession(
   });
 }
 
-/** List sessions (GET /api/v1/sessions). Backend must expose this route. */
+/**
+ * List sessions (GET /api/v1/sessions). Sends the access token when present so
+ * the server can include members-only club sessions the viewer may see.
+ */
 export async function listSessions(
   client: ApiClient,
   options: { clubId?: string | null; from?: string | null } = {},
@@ -304,11 +307,9 @@ export async function listSessions(
   if (options.from) params.set("from", options.from);
   const query = params.toString();
   const path = query ? `/api/v1/sessions?${query}` : "/api/v1/sessions";
-  const payload = await client.request<{ sessions?: ApiSession[] }>(
-    path,
-    { method: "GET" },
-    { auth: false },
-  );
+  const payload = await client.request<{ sessions?: ApiSession[] }>(path, {
+    method: "GET",
+  });
   return { sessions: payload.sessions ?? [] };
 }
 

@@ -20,7 +20,12 @@ import {
 import { OrganiseAction } from "@/components/home/OrganiseAction";
 import { OutingRow } from "@/components/home/OutingRow";
 import { homeTheme as h } from "@/constants/homeTheme";
-import { createApiClient, getMyMemberships, listSessions } from "@/lib/api";
+import {
+  createApiClient,
+  getMyMemberships,
+  getMySessions,
+  listSessions,
+} from "@/lib/api";
 import { resolveApiTransport } from "@/lib/api/mode";
 import {
   countConfirmedUpcoming,
@@ -100,6 +105,11 @@ export default function HomeScreen() {
         : Promise.resolve([] as SessionData[]),
       getJoinedSessions(),
       getMyMemberships(client),
+      // Server attendance (joined/requested) so "Ta prochaine" and the badge
+      // survive a new device or a fresh sign-in, incl. club-only outings.
+      useLocalCatalog
+        ? Promise.resolve({ sessions: [] })
+        : getMySessions(client),
     ]);
 
     const merged = new Map<string, SessionData>();
@@ -116,6 +126,10 @@ export default function HomeScreen() {
       absorb(
         (results[0].value.sessions ?? []).map(apiSessionToSessionData),
       );
+    }
+
+    if (results[5].status === "fulfilled") {
+      absorb((results[5].value.sessions ?? []).map(apiSessionToSessionData));
     }
 
     const joined =
