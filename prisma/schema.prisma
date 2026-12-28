@@ -75,6 +75,7 @@ model Club {
   description String?  @db.Text
   visibility  ClubVisibility @default(public)
   createdById String  // Auth.js user ID
+  groups      Json?   // The club's own groups: [{ id, name, pace }]. Empty means A to D.
   createdAt   DateTime @default(now())
 
   // Relations
@@ -97,7 +98,7 @@ model ClubMembership {
   avatarUrl String?  @db.Text
   sharePrs  Boolean  @default(true)
   prSummary Json?
-  // Club home pace group (TOI) — not session attendance.
+  // Training group in this club, one of its `groups`. Empty until then.
   homeGroupId String?
   createdAt DateTime @default(now())
 
@@ -158,6 +159,8 @@ model Session {
   isCustom         Boolean  @default(false)
   city             String?
   cancelledAt      DateTime?
+  program          Json?     // What to run: { all, parts: [{ groups, km, text }], notes }
+  rollAt           DateTime? // When a coach last took attendance
 
   club             Club?    @relation(fields: [clubId], references: [id], onDelete: SetNull)
   attendance       SessionAttendance[]
@@ -175,6 +178,7 @@ model SessionAttendance {
   userId    String   // Auth.js user ID
   status    AttendanceStatus @default(requested)
   groupId   String?  // Pace group (A, B, C, D)
+  present   Boolean? // Set by the coach's roll call, empty before it
   bibNumber Int?     // Race bib, given once per run and kept if the runner comes back
   createdAt DateTime @default(now())
 

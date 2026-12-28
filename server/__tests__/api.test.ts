@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
-import type { ClubDetail, Me, RunDetail, RunInput, RunSummary } from "../../shared/types";
+import type { Attendance, ClubDetail, Me, Roll, RunDetail, RunInput, RunSummary } from "../../shared/types";
 import { prisma } from "../prisma";
 import { route } from "../router";
 import { moroccoNow } from "../../shared/time";
@@ -64,6 +64,8 @@ const run = (more: Partial<RunInput> = {}): RunInput => ({
   date: day(2),
   time: 390,
   km: 8,
+  kind: "Footing",
+  program: {},
   groups: ["B", "C"],
   clubId: null,
   ...more,
@@ -280,7 +282,7 @@ test("runs: rows made by the old app still open", async () => {
     },
   });
   const r = await api<RunDetail>("GET", `runs/${s.id}`);
-  assert.deepEqual(r.data.groups, ["A", "B"]);
+  assert.deepEqual(r.data.groups.map((g) => g.id), ["A", "B"]);
   assert.equal(r.data.host.name, "Ancien membre");
   assert.equal((await api("POST", `runs/${s.id}/join`, { group: "A" }, a)).data.mine.bib, 1);
 });
@@ -391,6 +393,130 @@ test("account: delete cancels runs, warns people, hands the club over", async ()
   assert.equal((await api("GET", `runs/${other.id}`)).data.total, 1);
   assert.equal((await api("GET", `clubs/${k.id}`, null, b)).data.role, "admin");
   assert.equal((await api("POST", "auth/register", { email: a.email, password: "motdepasse", name: "Retour" })).status, 200);
+});
+
+const CLUB_GROUPS = [
+  { id: "M", name: "Marathon", pace: "" },
+  { id: "A", name: "", pace: "4:10 à 4:40" },
+  { id: "B1", name: "", pace: "" },
+  { id: "B2", name: "", pace: "" },
+  { id: "D", name: "", pace: "" },
+];
+
+test("coach: a program for one or several groups, kept clean, and shown to who may see the run", async () => {
+  const [a, b, c] = [await person("Coach Ali"), await person("Bouchra"), await person("Celia")];
+  const k = await club(a, [b]);
+  const r = await make(a, {
+    clubId: k.id,
+    kind: "Fractionné",
+    program: {
+      all: " Échauffement ",
+      parts: [
+        { groups: ["B", "C", "A"], km: 12, text: " 8 x 400 m " },
+        { groups: ["A"], text: "pas sur cette sortie" },
+        { groups: ["C"], text: " " },
+      ],
+      notes: " ",
+    },
+  });
+  assert.deepEqual(r.program, { all: "Échauffement", parts: [{ groups: ["B", "C"], km: 12, text: "8 x 400 m" }] });
+  assert.equal(r.kind, "Fractionné");
+  assert.deepEqual((await api<RunDetail>("GET", `runs/${r.id}`, null, b)).data.program, r.program);
+  assert.ok(!JSON.stringify(await api("GET", `runs/${r.id}`, null, c)).includes("400"));
+  assert.equal((await api("POST", "runs", run({ program: { all: "x".repeat(3001) } }), a)).status, 400);
+  assert.equal((await api("POST", "runs", run({ program: { parts: [{ groups: [], text: "x" }] } }), a)).status, 400);
+  const { program: _, ...old } = run({ clubId: k.id });
+  assert.deepEqual((await api("PATCH", `runs/${r.id}`, old, a)).data.run.program, r.program, "not sent means not changed");
+  assert.deepEqual((await api("PATCH", `runs/${r.id}`, run({ clubId: k.id }), a)).data.run.program, {}, "emptied");
+});
+
+test("coach: a club's own groups, on its runs and for its people", async () => {
+  const [a, b, c] = [await person("Coach Dalia"), await person("Elias"), await person("Fadwa")];
+  const k = await club(a, [b, c]);
+  const before = await make(a, { clubId: k.id });
+  assert.deepEqual((await api<ClubDetail>("GET", `clubs/${k.id}`, null, a)).data.groups.map((g) => g.id), ["A", "B", "C", "D"]);
+  await api("POST", `clubs/${k.id}/group`, { group: "B" }, c);
+  const save = (groups: unknown, by = a) => api<ClubDetail>("PATCH", `clubs/${k.id}`, { groups }, by);
+  assert.equal((await save(CLUB_GROUPS, b)).status, 403);
+  for (const bad of [[], [{ id: "", name: "", pace: "" }], [{ id: "LONG", name: "", pace: "" }], [CLUB_GROUPS[0], { ...CLUB_GROUPS[1], id: "m" }]]) {
+    assert.equal((await save(bad)).status, 400);
+  }
+  const saved = (await save(CLUB_GROUPS)).data;
+  assert.deepEqual(saved.groups, CLUB_GROUPS);
+  assert.equal(saved.name, "Les Lève-tôt", "the name stays");
+  assert.equal(saved.people.find((p) => p.id === c.me.id)!.group, null, "B is gone");
+
+  // A member chooses once; an outsider or a second choice is refused.
+  const choose = (group: string, by: User) => api<ClubDetail>("POST", `clubs/${k.id}/group`, { group }, by);
+  assert.equal((await choose("B", b)).status, 400);
+  assert.equal((await choose("B2", b)).data.people.find((p) => p.id === b.me.id)!.group, "B2");
+  assert.equal((await choose("M", b)).status, 403);
+  assert.equal((await choose("M", await person("Dehors"))).status, 403);
+
+  const r = await make(a, { clubId: k.id, groups: ["D", "B2", "M"] });
+  assert.deepEqual(r.groups.map((g) => g.id), ["M", "B2", "D"], "in the club's order");
+  assert.equal(r.groups[0].name, "Marathon");
+  const seen = (await api<RunDetail>("GET", `runs/${r.id}`, null, b)).data;
+  assert.equal(seen.usual, "B2");
+  assert.equal((await api("POST", `runs/${r.id}/join`, { group: "B1" }, b)).status, 400);
+  assert.equal((await api<RunDetail>("POST", `runs/${r.id}/join`, { group: "B2" }, b)).data.mine!.group, "B2");
+  assert.equal((await api("POST", "runs", run({ clubId: k.id, groups: ["C"] }), a)).status, 400, "not a group of this club");
+  assert.equal((await api("POST", "runs", run({ groups: ["M"] }), a)).status, 400, "open runs use A to D");
+
+  // The run from before keeps its groups, and can still be edited.
+  const kept = (await api<RunDetail>("GET", `runs/${before.id}`, null, a)).data;
+  assert.deepEqual(kept.groups.map((g) => g.id), before.groups.map((g) => g.id));
+  assert.equal((await api("PATCH", `runs/${before.id}`, run({ clubId: k.id, groups: kept.groups.map((g) => g.id) }), a)).status, 200);
+});
+
+test("coach: named by the admin, can run the club but not name others", async () => {
+  const [a, b, c] = [await person("Farah"), await person("Coach Ghali"), await person("Hind")];
+  const k = await club(a, [b, c]);
+  const act = (who: User, action: string, by: User, more = {}) => api<ClubDetail>("POST", `clubs/${k.id}/members/${who.me.id}`, { action, ...more }, by);
+  assert.equal((await act(b, "coach", b)).status, 403);
+  assert.equal((await act(a, "coach", a)).code, "LAST_ADMIN");
+  assert.equal((await act(b, "coach", a)).data.people.find((p) => p.id === b.me.id)!.role, "coach");
+  assert.equal((await act(c, "coach", b)).status, 403);
+  assert.equal((await act(c, "promote", b)).status, 403);
+  assert.equal((await act(a, "remove", b)).status, 403);
+  assert.equal((await act(c, "group", c, { group: "A" })).status, 403);
+  assert.equal((await act(c, "group", b, { group: "Z" })).status, 400);
+  assert.equal((await act(c, "group", b, { group: "B" })).data.people.find((p) => p.id === c.me.id)!.group, "B");
+  assert.equal((await api("PATCH", `clubs/${k.id}`, { groups: CLUB_GROUPS }, b)).status, 200, "a coach sets the groups");
+  assert.equal((await act(c, "group", b, { group: null })).data.people.find((p) => p.id === c.me.id)!.group, null);
+});
+
+test("coach: replies, roll call and attendance", async () => {
+  const [a, b, c, d, out] = [await person("Coach Ines"), await person("Jihane"), await person("Kamal"), await person("Leila"), await person("Dehors")];
+  const k = await club(a, [b, c, d]);
+  const r = await make(a, { clubId: k.id });
+  await api("POST", `runs/${r.id}/join`, { group: "C" }, b);
+  const no = await api<RunDetail>("POST", `runs/${r.id}/leave`, {}, c);
+  assert.deepEqual([no.data.answer, no.data.mine, no.data.total], ["no", null, 2]);
+  const roll = () => api<Roll>("GET", `runs/${r.id}/roll`, null, a);
+  const by = (x: Roll) => Object.fromEntries(x.people.map((p) => [p.name, [p.answer, p.present]]));
+  assert.deepEqual(by((await roll()).data), { "Coach Ines": ["yes", null], Jihane: ["yes", null], Kamal: ["no", null], Leila: [null, null] });
+  assert.equal((await roll()).data.open, false);
+  const present = [b.me.id, d.me.id, out.me.id];
+  assert.equal((await api("POST", `runs/${r.id}/roll`, { present }, a)).code, "TOO_EARLY");
+  await prisma.session.update({ where: { id: r.id }, data: { dateISO: day(-1) } });
+  for (const u of [b, out]) {
+    assert.equal((await api("GET", `runs/${r.id}/roll`, null, u)).status, 403);
+    assert.equal((await api("POST", `runs/${r.id}/roll`, { present }, u)).status, 403);
+    assert.equal((await api("GET", `clubs/${k.id}/attendance`, null, u)).status, 403);
+  }
+  assert.equal((await api("GET", `runs/${r.id}/roll`)).status, 401);
+  assert.equal((await api<Attendance>("GET", `clubs/${k.id}/attendance`, null, a)).data.runs[0].taken, false);
+  const took = await api<Roll>("POST", `runs/${r.id}/roll`, { present }, a);
+  assert.deepEqual(by(took.data), { "Coach Ines": ["yes", false], Jihane: ["yes", true], Kamal: ["no", false], Leila: [null, true] }, "someone outside the club is left out");
+  assert.equal(took.data.taken, true);
+  assert.equal((await api<RunDetail>("GET", `runs/${r.id}`, null, a)).data.total, 2, "a roll call doesn't change who joined");
+  await api("POST", `runs/${r.id}/roll`, { present: [a.me.id, b.me.id] }, a);
+  const sum = (await api<Attendance>("GET", `clubs/${k.id}/attendance`, null, a)).data;
+  assert.deepEqual([sum.runs[0].present, sum.runs[0].excused, sum.runs[0].total, sum.runs[0].taken], [2, 1, 4, true]);
+  assert.deepEqual(sum.people.map((p) => [p.name, p.present, p.excused, p.total]), [["Coach Ines", 1, 0, 1], ["Jihane", 1, 0, 1], ["Kamal", 0, 1, 1], ["Leila", 0, 0, 1]]);
+  const open = await make(b);
+  assert.equal((await api("GET", `runs/${open.id}/roll`, null, b)).status, 403, "roll calls are for clubs");
 });
 
 test("unknown addresses and methods", async () => {

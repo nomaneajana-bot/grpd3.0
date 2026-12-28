@@ -1,19 +1,17 @@
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import type { Group } from "@/shared/types";
-
-import { C, F, PACE } from "./theme";
+import { C, colorOf, F } from "./theme";
 import { T } from "./ui";
 
 /** The race bib: what you get when you join a run, and your profile card. */
-export function Bib({ group, top, main, left, right, size = 150 }: { group: Group; top: string; main: string; left: string; right: string; size?: number }) {
+export function Bib({ group, top, main, left, right, size = 150 }: { group: string; top: string; main: string; left: string; right: string; size?: number }) {
   const [width, setWidth] = useState(340);
   // Archivo at this width takes about .47em per character.
   const px = Math.min(size, (width - 32) / (Math.max(main.length, 2) * 0.5));
   return (
     <View style={s.bib} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <View style={[s.top, { backgroundColor: PACE[group].color }]}>
+      <View style={[s.top, { backgroundColor: colorOf(group) }]}>
         <T v="heavy" style={{ fontSize: 16, textAlign: "center" }} numberOfLines={2}>
           {top}
         </T>

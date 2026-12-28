@@ -1,7 +1,7 @@
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 
-import type { ClubSummary, RunDetail } from "@/shared/types";
+import { KINDS, type ClubSummary, type RunDetail } from "@/shared/types";
 import { api } from "@/src/api";
 import { RunForm } from "@/src/RunForm";
 import { useSession } from "@/src/session";
@@ -35,7 +35,9 @@ export default function EditRun() {
         date: r.date,
         time: r.time,
         km: r.km,
-        groups: r.groups,
+        kind: KINDS.find((k) => k === r.kind) ?? "Footing",
+        program: r.program,
+        groups: r.groups.map((g) => g.id),
         clubId: r.clubOnly ? (r.club?.id ?? null) : null,
       }}
       clubs={clubs.data?.mine ?? []}

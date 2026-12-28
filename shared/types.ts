@@ -3,6 +3,26 @@
 export const GROUPS = ["A", "B", "C", "D"] as const;
 export type Group = (typeof GROUPS)[number];
 
+/** A training group. The id is short because it is what the coloured tag shows. */
+export type GroupDef = { id: string; name: string; pace: string };
+
+/** The groups of open runs, and of a club until it sets its own */
+export const GROUP_DEFS: (GroupDef & { id: Group })[] = [
+  { id: "A", name: "Rapide", pace: "4:30 à 5:00" },
+  { id: "B", name: "Soutenu", pace: "5:00 à 5:45" },
+  { id: "C", name: "Tranquille", pace: "5:45 à 6:30" },
+  { id: "D", name: "Découverte", pace: "6:30 à 7:30" },
+];
+
+/** What a run is for */
+export const KINDS = ["Footing", "Fractionné", "Seuil", "Côtes", "Sortie longue", "Récupération", "Renforcement"] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** What some groups run. One part can be for several groups. */
+export type Part = { groups: string[]; km?: number; text: string };
+/** `all` is for everyone, `notes` is what to bring and know */
+export type Program = { all?: string; parts?: Part[]; notes?: string };
+
 export const CITIES = [
   "Casablanca",
   "Rabat",
@@ -26,7 +46,7 @@ export type Me = {
   group: Group;
 };
 
-export type Runner = { id: string; name: string; group: Group; bib: number };
+export type Runner = { id: string; name: string; group: string; bib: number };
 
 export type RunSummary = {
   id: string;
@@ -39,14 +59,16 @@ export type RunSummary = {
   /** Minutes after midnight */
   time: number;
   km: number;
-  groups: Group[];
-  counts: Record<Group, number>;
+  kind: string;
+  program: Program;
+  groups: GroupDef[];
+  counts: Record<string, number>;
   total: number;
   host: { id: string; name: string };
   club: { id: string; name: string } | null;
   clubOnly: boolean;
   cancelled: boolean;
-  mine: { group: Group; bib: number } | null;
+  mine: { group: string; bib: number } | null;
   /** First few names, only for signed-in people */
   names: string[];
 };
@@ -55,7 +77,44 @@ export type RunDetail = RunSummary & {
   /** Null when the visitor is signed out */
   runners: Runner[] | null;
   canManage: boolean;
+  /** The viewer coaches this run's club, so can see replies and take attendance */
+  staff: boolean;
+  /** The group that fits the viewer best: the club's, else their usual pace */
+  usual: string;
+  /** What the viewer answered, for club runs: null means no answer yet */
+  answer: Answer;
+  /** Club members are asked whether they come */
+  asks: boolean;
   past: boolean;
+};
+
+/** Coming, not coming, or no answer yet */
+export type Answer = "yes" | "no" | null;
+
+export type RollPerson = {
+  id: string;
+  name: string;
+  group: string | null;
+  answer: Answer;
+  present: boolean | null;
+};
+export type Roll = {
+  id: string;
+  title: string;
+  date: string;
+  time: number;
+  groups: GroupDef[];
+  /** From the day of the run onwards */
+  open: boolean;
+  taken: boolean;
+  people: RollPerson[];
+};
+
+/** This season for a club, for its coaches */
+export type Attendance = {
+  name: string;
+  runs: { id: string; title: string; date: string; time: number; taken: boolean; present: number; excused: number; total: number }[];
+  people: { id: string; name: string; group: string | null; present: number; excused: number; total: number }[];
 };
 
 export type ClubRole = "admin" | "coach" | "member";
@@ -68,9 +127,10 @@ export type ClubSummary = {
   members: number;
   status: ClubStatus | null;
   role: ClubRole | null;
+  groups: GroupDef[];
 };
 
-export type ClubPerson = { id: string; name: string; role: ClubRole };
+export type ClubPerson = { id: string; name: string; role: ClubRole; group: string | null };
 
 export type ClubDetail = ClubSummary & {
   people: ClubPerson[];
@@ -86,7 +146,10 @@ export type RunInput = {
   date: string;
   time: number;
   km: number;
-  groups: Group[];
+  kind: Kind;
+  program: Program;
+  /** Group ids */
+  groups: string[];
   clubId: string | null;
 };
 

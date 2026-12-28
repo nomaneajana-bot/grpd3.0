@@ -2,11 +2,11 @@ import { Redirect, router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 
-import { CITIES, GROUPS, type Group, type Me } from "@/shared/types";
+import { CITIES, GROUP_DEFS, type Group, type Me } from "@/shared/types";
 import { api } from "@/src/api";
 import { Bib } from "@/src/Bib";
 import { useSession } from "@/src/session";
-import { PACE } from "@/src/theme";
+import { colorOf } from "@/src/theme";
 import { Button, Chip, Choice, ErrorText, Field, Header, Page, Panel, Row, Section, Sheet, T, TABS, useAction, useToast } from "@/src/ui";
 
 export default function Profile() {
@@ -44,7 +44,7 @@ function Form({ me }: { me: Me }) {
     <Page title="Mon profil" bottom={TABS}>
       <Header title="Mon profil" />
       <View style={{ paddingHorizontal: 18, paddingTop: 12 }}>
-        <Bib size={100} group={group} top={city} main={name.trim() || "?"} left={`Groupe ${group}`} right={`${PACE[group].pace} /km`} />
+        <Bib size={100} group={group} top={city} main={name.trim() || "?"} left={`Groupe ${group}`} right={`${GROUP_DEFS.find((g) => g.id === group)!.pace} /km`} />
         <Field label="Prénom" value={name} maxLength={24} autoComplete="given-name" onSubmitEditing={submit} onChangeText={setName} />
         <Choice label="Ma ville">
           {CITIES.map((c) => (
@@ -52,8 +52,8 @@ function Form({ me }: { me: Me }) {
           ))}
         </Choice>
         <Choice label="Mon allure habituelle">
-          {GROUPS.map((g) => (
-            <Chip key={g} label={`${g}, ${PACE[g].pace}`} on={group === g} color={PACE[g].color} onPress={() => setGroup(g)} />
+          {GROUP_DEFS.map(({ id: g, pace }) => (
+            <Chip key={g} label={`${g}, ${pace}`} on={group === g} color={colorOf(g)} onPress={() => setGroup(g)} />
           ))}
         </Choice>
         {changed ? <Button label="Enregistrer" busy={save.busy} onPress={submit} style={{ marginTop: 24 }} /> : null}

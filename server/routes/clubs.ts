@@ -3,11 +3,12 @@ import { randomInt } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
-import { CITIES, type ClubDetail, type ClubSummary } from "../../shared/types";
+import { addDays, moroccoNow } from "../../shared/time";
+import { type Attendance, CITIES, type ClubDetail, type ClubSummary } from "../../shared/types";
 import { ApiError, forbidden, notFound, type Ctx, type Handler } from "../http";
 import { prisma } from "../prisma";
 import { limit } from "../rateLimit";
-import { cancelRuns, namesOf, summaries } from "./runs";
+import { cancelRuns, clubGroups, namesOf, summaries } from "./runs";
 
 const clubName = z
   .string({ required_error: "Donne un nom au club." })
@@ -15,6 +16,22 @@ const clubName = z
   .min(2, "Donne un nom au club.")
   .max(40, "Garde un nom de 40 caractères au plus.");
 const city = z.enum(CITIES, { message: "Choisis une ville de la liste." });
+const groups = z
+  .array(
+    z.object({
+      id: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[\p{L}\d]{1,3}$/u, "Donne à chaque groupe un sigle de 1 à 3 lettres ou chiffres."),
+      name: z.string().trim().max(20, "Garde un nom de groupe de 20 caractères au plus."),
+      pace: z.string().trim().max(20, "Garde une allure de 20 caractères au plus."),
+    }),
+  )
+  .min(1, "Garde au moins un groupe.")
+  .max(10, "10 groupes au plus.")
+  .refine((l) => new Set(l.map((g) => g.id)).size === l.length, "Deux groupes ont le même sigle.");
+const noGroup = () => new ApiError(400, "INVALID", "Ce groupe n’existe pas dans le club.");
 
 const include = {
   _count: { select: { memberships: { where: { status: "approved" } } } },
@@ -32,6 +49,7 @@ const toSummary = (c: Row, viewer: string | null): ClubSummary => {
     members: c._count.memberships,
     status,
     role: status === "approved" ? m!.role : null,
+    groups: clubGroups(c.groups),
   };
 };
 
@@ -64,6 +82,7 @@ async function detail(id: string, viewer: string | null): Promise<ClubDetail> {
     id: m.userId,
     name: names.get(m.userId) ?? m.displayName ?? "Coureur",
     role: m.role,
+    group: m.homeGroupId,
   });
   const order = { admin: 0, coach: 1, member: 2 };
   return {
@@ -181,8 +200,23 @@ export const getClub: Handler = async (c) => detail(c.params[0], await c.user())
 
 export const patchClub: Handler = async (c) => {
   const { club, userId } = await managed(c);
-  const b = await c.body(z.object({ name: clubName, city }));
-  await prisma.club.update({ where: { id: club.id }, data: b });
+  const b = await c.body(
+    z.object({
+      name: clubName.optional(),
+      city: city.optional(),
+      groups: groups.optional(),
+    }),
+  );
+  await locked(club.id, async (tx) => {
+    await tx.club.update({ where: { id: club.id }, data: b });
+    // People in a group that is gone have none until they get a new one.
+    if (b.groups) {
+      await tx.clubMembership.updateMany({
+        where: { clubId: club.id, homeGroupId: { notIn: b.groups.map((g) => g.id) } },
+        data: { homeGroupId: null },
+      });
+    }
+  });
   return detail(club.id, userId);
 };
 
@@ -208,12 +242,29 @@ export const leaveClub: Handler = async (c) => {
   return {};
 };
 
-/** POST /clubs/:id/members/:userId — accept, refuse, remove, promote, demote */
+/** A member picks their own group once. After that, only a coach moves them. */
+export const chooseGroup: Handler = async (c) => {
+  const userId = await c.user();
+  const club = await load(c.params[0]);
+  const { group } = await c.body(z.object({ group: z.string({ message: "Choisis ton groupe." }) }));
+  if (!clubGroups(club.groups).some((g) => g.id === group)) throw noGroup();
+  const done = await prisma.clubMembership.updateMany({
+    where: { clubId: club.id, userId, status: "approved", homeGroupId: null },
+    data: { homeGroupId: group },
+  });
+  if (!done.count) throw forbidden("Ton groupe est déjà choisi. Demande à ton coach pour en changer.");
+  return detail(club.id, userId);
+};
+
+/** POST /clubs/:id/members/:userId — accept, refuse, remove, change role, put in a group */
 export const manageMember: Handler = async (c) => {
   const { club, userId } = await managed(c);
   const target = c.params[1];
-  const { action } = await c.body(
-    z.object({ action: z.enum(["accept", "refuse", "remove", "promote", "demote"]) }),
+  const { action, group } = await c.body(
+    z.object({
+      action: z.enum(["accept", "refuse", "remove", "promote", "coach", "demote", "group"]),
+      group: z.string().nullable().optional(),
+    }),
   );
   const myRole = club.memberships.find((m) => m.userId === userId)!.role;
   if (action === "remove") {
@@ -233,9 +284,16 @@ export const manageMember: Handler = async (c) => {
       else await tx.clubMembership.update({ where: key, data: { status: "approved", role: "member" } });
       return;
     }
+    if (action === "group") {
+      if (m?.status !== "approved") throw notFound("Membre");
+      const { groups: now } = await tx.club.findUniqueOrThrow({ where: { id: club.id } });
+      if (group && !clubGroups(now).some((g) => g.id === group)) throw noGroup();
+      await tx.clubMembership.update({ where: key, data: { homeGroupId: group ?? null } });
+      return;
+    }
     if (myRole !== "admin") throw forbidden();
     if (m?.status !== "approved") throw notFound("Membre");
-    if (action === "demote" && m.role === "admin") {
+    if (action !== "promote" && m.role === "admin") {
       const admins = await tx.clubMembership.count({
         where: { clubId: club.id, status: "approved", role: "admin" },
       });
@@ -243,7 +301,7 @@ export const manageMember: Handler = async (c) => {
     }
     await tx.clubMembership.update({
       where: key,
-      data: { role: action === "promote" ? "admin" : "member" },
+      data: { role: action === "promote" ? "admin" : action === "coach" ? "coach" : "member" },
     });
   });
   return detail(club.id, userId);
@@ -299,4 +357,50 @@ export const acceptInvite: Handler = async (c) => {
     }
   });
   return detail(inv.clubId, userId);
+};
+
+/** Absent, but had said so */
+const excused = (a: { present: boolean | null; status: string }) => !a.present && (a.status === "left" || a.status === "declined");
+
+/** Who came this season, from 1 September. Only runs with a roll call count. */
+export const getAttendance: Handler = async (c): Promise<Attendance> => {
+  const { club } = await managed(c);
+  const today = moroccoNow().date;
+  const year = Number(today.slice(0, 4)) - (today.slice(5) < "09-01" ? 1 : 0);
+  const runs = await prisma.session.findMany({
+    where: { clubId: club.id, cancelledAt: null, dateISO: { gte: `${year}-09-01`, lt: addDays(today, 1) } },
+    include: { attendance: { where: { present: { not: null } }, select: { userId: true, present: true, status: true } } },
+    orderBy: [{ dateISO: "desc" }, { timeMinutes: "desc" }],
+  });
+  const members = club.memberships.filter((m) => m.status === "approved");
+  const names = await namesOf(members.map((m) => m.userId));
+  const came = new Map(members.map((m) => [m.userId, { present: 0, excused: 0, total: 0 }]));
+  for (const a of runs.flatMap((r) => r.attendance)) {
+    const x = came.get(a.userId);
+    if (!x) continue;
+    x.total++;
+    if (a.present) x.present++;
+    else if (excused(a)) x.excused++;
+  }
+  return {
+    name: club.name,
+    runs: runs.map((r) => ({
+      id: r.id,
+      title: r.title,
+      date: (r.dateISO ?? "").slice(0, 10),
+      time: r.timeMinutes ?? 0,
+      taken: Boolean(r.rollAt),
+      present: r.attendance.filter((a) => a.present).length,
+      excused: r.attendance.filter(excused).length,
+      total: r.attendance.length,
+    })),
+    people: members
+      .map((m) => ({
+        id: m.userId,
+        name: names.get(m.userId) ?? m.displayName ?? "Coureur",
+        group: m.homeGroupId,
+        ...came.get(m.userId)!,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "fr")),
+  };
 };

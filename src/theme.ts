@@ -1,5 +1,3 @@
-import type { Group } from "@/shared/types";
-
 /** One place to change the look: colours, type and pace groups. */
 export const C = {
   pink: "#e6194f",
@@ -34,12 +32,10 @@ export const FONTS = {
   [F.bib]: require("../assets/fonts/Archivo-Bib.ttf"),
 };
 
-export const PACE: Record<Group, { color: string; pace: string; label: string }> = {
-  A: { color: "#ff7a1a", pace: "4:30 à 5:00", label: "Rapide" },
-  B: { color: "#ffc91f", pace: "5:00 à 5:45", label: "Soutenu" },
-  C: { color: "#1fcf9a", pace: "5:45 à 6:30", label: "Tranquille" },
-  D: { color: "#3f8cff", pace: "6:30 à 7:30", label: "Découverte" },
-};
+const LETTER: Record<string, string> = { M: "#b79cff", A: "#ff7a1a", B: "#ffc91f", C: "#1fcf9a", D: "#3f8cff" };
+const OTHER = ["#ff8fb0", "#7fdcf2", "#c8e04b", "#f2a65a"];
+/** A group's colour goes by its first letter, so B1 and B2 match. */
+export const colorOf = (id: string) => LETTER[id[0]] ?? OTHER[(id.charCodeAt(0) || 0) % OTHER.length];
 
 export const FACES = ["#ffb3c6", "#ffe98a", "#a5efe9", "#ffc9a1", "#bcd7ff"];
 

@@ -1,10 +1,16 @@
-import type { Prisma, Session, SessionAttendance } from "@prisma/client";
+import { Prisma, type Session, type SessionAttendance } from "@prisma/client";
 import { z } from "zod";
 
 import {
   CITIES,
   GROUPS,
-  type Group,
+  KINDS,
+  type Answer,
+  GROUP_DEFS,
+  type GroupDef,
+  type Part,
+  type Program,
+  type Roll,
   type RunDetail,
   type RunSummary,
 } from "../../shared/types";
@@ -15,11 +21,11 @@ import { frDate, frTime, isRealDate, moroccoNow } from "../../shared/time";
 
 type Row = Session & {
   attendance: SessionAttendance[];
-  club: { id: string; name: string } | null;
+  club: { id: string; name: string; groups: Prisma.JsonValue } | null;
 };
 const include = {
   attendance: { where: { status: "joined" }, orderBy: [{ bibNumber: "asc" }, { createdAt: "asc" }] },
-  club: { select: { id: true, name: true } },
+  club: { select: { id: true, name: true, groups: true } },
 } satisfies Prisma.SessionInclude;
 
 const GONE = "Ancien membre";
@@ -42,23 +48,78 @@ export const clubIdsOf = async (userId: string | null) =>
       ).map((m) => m.clubId)
     : [];
 
-const asGroup = (v: unknown): Group | null =>
-  (GROUPS as readonly unknown[]).includes(v) ? (v as Group) : null;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const asId = (v: unknown) => (typeof v === "string" && v.length > 0 && v.length <= 3 ? v : null);
 
-/** Older rows hold objects ({id:"A",…}); new ones hold plain letters. */
-export function groupsOf(s: Pick<Session, "paceGroups">): Group[] {
-  const raw = Array.isArray(s.paceGroups) ? s.paceGroups : [];
-  const ids = raw.map((g) => asGroup(g && typeof g === "object" ? (g as { id?: unknown }).id : g));
-  const found = GROUPS.filter((g) => ids.includes(g));
-  return found.length ? found : [...GROUPS];
+/** Older rows hold { id, label } or plain letters; new ones hold { id, name, pace }. */
+function defsIn(v: unknown): GroupDef[] {
+  return (Array.isArray(v) ? v : []).flatMap((g) => {
+    const x: Record<string, unknown> = isObject(g) ? g : { id: g };
+    const id = asId(x.id);
+    return id ? [{ id, name: str(x.name), pace: str(x.pace) }] : [];
+  });
 }
 
-const nearest = (g: Group | null, groups: Group[]): Group => {
-  const at = GROUPS.indexOf(g ?? "C");
-  return [...groups].sort(
-    (a, b) => Math.abs(GROUPS.indexOf(a) - at) - Math.abs(GROUPS.indexOf(b) - at),
-  )[0];
+/** A club's own groups, or the app's until it sets some */
+export function clubGroups(v: unknown): GroupDef[] {
+  const own = defsIn(v);
+  return own.length ? own : GROUP_DEFS;
+}
+
+type Grouped = { paceGroups: unknown; club?: { groups: unknown } | null };
+
+const idsOf = (s: Pick<Grouped, "paceGroups">): string[] => {
+  const ids = defsIn(s.paceGroups).map((g) => g.id);
+  return ids.length ? ids : [...GROUPS];
 };
+
+/** A run's groups, in the club's order and with its current names */
+export function groupsOf(s: Grouped): GroupDef[] {
+  const ids = idsOf(s);
+  const now = clubGroups(s.club?.groups);
+  const kept = defsIn(s.paceGroups);
+  return ids
+    .map((id) => [now, GROUP_DEFS, kept].flat().find((g) => g.id === id)!)
+    .sort((a, b) => rank(a.id, now) - rank(b.id, now));
+}
+
+/** 0 is the fastest group, 1 the gentlest. An unknown one counts as C. */
+function rank(id: string | null | undefined, order: GroupDef[]) {
+  const at = order.findIndex((g) => g.id === id);
+  if (at >= 0) return order.length > 1 ? at / (order.length - 1) : 0;
+  const letter = (GROUPS as readonly string[]).indexOf(id?.[0] ?? "");
+  return (letter < 0 ? 2 : letter) / 3;
+}
+
+const nearest = (id: string | null | undefined, groups: GroupDef[], order: GroupDef[]) =>
+  groups.find((g) => g.id === id)?.id ??
+  [...groups].sort(
+    (a, b) => Math.abs(rank(a.id, order) - rank(id, order)) - Math.abs(rank(b.id, order) - rank(id, order)),
+  )[0].id;
+
+/** Puts someone in the run's group closest to theirs */
+function placer(s: Grouped) {
+  const groups = groupsOf(s);
+  const order = clubGroups(s.club?.groups);
+  return (id: string | null | undefined) => nearest(id, groups, order);
+}
+
+function programOf(v: unknown): Program {
+  if (!isObject(v)) return {};
+  const parts = (Array.isArray(v.parts) ? v.parts : []).filter(isObject).map(
+    (p): Part => ({
+      groups: (Array.isArray(p.groups) ? p.groups : []).filter((g): g is string => asId(g) !== null),
+      ...(typeof p.km === "number" ? { km: p.km } : {}),
+      text: str(p.text),
+    }),
+  );
+  return {
+    ...(str(v.all) ? { all: str(v.all) } : {}),
+    ...(parts.length ? { parts } : {}),
+    ...(str(v.notes) ? { notes: str(v.notes) } : {}),
+  };
+}
 
 /** A run stays open for an hour after its start, for people running late. */
 export function isPast(s: Pick<Session, "dateISO" | "timeMinutes">, now = moroccoNow()) {
@@ -68,8 +129,9 @@ export function isPast(s: Pick<Session, "dateISO" | "timeMinutes">, now = morocc
 
 export function toSummary(s: Row, names: Map<string, string>, viewer: string | null): RunSummary {
   const groups = groupsOf(s);
-  const counts = { A: 0, B: 0, C: 0, D: 0 };
-  for (const a of s.attendance) counts[nearest(asGroup(a.groupId), groups)]++;
+  const place = placer(s);
+  const counts = Object.fromEntries(groups.map((g) => [g.id, 0]));
+  for (const a of s.attendance) counts[place(a.groupId)]++;
   const mine = s.attendance.find((a) => a.userId === viewer);
   const shown = s.attendance.filter((a) => a.userId !== viewer).slice(0, 3);
   return {
@@ -81,14 +143,16 @@ export function toSummary(s: Row, names: Map<string, string>, viewer: string | n
     date: (s.dateISO ?? "").slice(0, 10),
     time: s.timeMinutes ?? 0,
     km: s.estimatedDistanceKm,
+    kind: s.typeLabel,
+    program: programOf(s.program),
     groups,
     counts,
     total: s.attendance.length,
     host: { id: s.hostUserId, name: names.get(s.hostUserId) ?? GONE },
-    club: s.club,
+    club: s.club && { id: s.club.id, name: s.club.name },
     clubOnly: s.visibility === "members",
     cancelled: Boolean(s.cancelledAt),
-    mine: mine ? { group: nearest(asGroup(mine.groupId), groups), bib: mine.bibNumber ?? 1 } : null,
+    mine: mine ? { group: place(mine.groupId), bib: mine.bibNumber ?? 1 } : null,
     names: viewer ? shown.map((a) => names.get(a.userId) ?? GONE) : [],
   };
 }
@@ -127,28 +191,45 @@ async function load(id: string, viewer: string | null) {
       "Cette sortie est réservée aux membres d’un club. Demande une invitation à la personne qui t’a envoyé le lien.",
     );
   }
-  return { s, canManage: host || (member && m.role !== "member") };
+  const staff = member && m.role !== "member";
+  return { s, member, staff, clubGroup: member ? m.homeGroupId : null, canManage: host || staff };
 }
 
+const answerOf = (status?: string): Answer =>
+  status === "joined" ? "yes" : status === "left" || status === "declined" ? "no" : null;
+
 async function detail(id: string, viewer: string | null): Promise<RunDetail> {
-  const { s, canManage } = await load(id, viewer);
+  const { s, canManage, staff, member, clubGroup } = await load(id, viewer);
+  const mine =
+    member && viewer
+      ? await prisma.sessionAttendance.findUnique({ where: { sessionId_userId: { sessionId: id, userId: viewer } } })
+      : null;
   const names = await namesOf([s.hostUserId, ...s.attendance.map((a) => a.userId)]);
   const base = toSummary(s, names, viewer);
+  const place = placer(s);
+  const usual = clubGroup ?? (viewer ? (await prisma.appUser.findUnique({ where: { id: viewer } }))?.paceGroup : null);
   return {
     ...base,
     canManage,
+    staff,
+    usual: place(usual),
+    asks: member,
+    answer: answerOf(mine?.status),
     past: isPast(s),
     runners: viewer
       ? s.attendance.map((a) => ({
           id: a.userId,
           name: names.get(a.userId) ?? GONE,
-          group: nearest(asGroup(a.groupId), base.groups),
+          group: place(a.groupId),
           bib: a.bibNumber ?? 1,
         }))
       : null,
   };
 }
 
+const text = z.string().trim().max(3000, "Garde un programme de 3000 caractères au plus.");
+const km = z.number({ message: "Indique la distance." }).min(0.5, "Indique la distance.").max(300, "300 km au plus.");
+const groupIds = z.array(z.string().min(1).max(3), { message: "Choisis au moins un groupe d’allure." });
 const input = z.object({
   title: z.string().trim().min(1, "Donne un nom à ta sortie.").max(60, "Garde un nom de 60 caractères au plus."),
   place: z.string().trim().min(1, "Dis où vous courez.").max(60, "Ce lieu est trop long."),
@@ -156,12 +237,34 @@ const input = z.object({
   city: z.enum(CITIES, { message: "Choisis une ville de la liste." }),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choisis un jour.").refine(isRealDate, "Ce jour n’existe pas."),
   time: z.number({ message: "Choisis une heure de départ." }).int().min(0).max(1439),
-  km: z.number({ message: "Indique la distance." }).min(1, "Indique la distance.").max(100, "100 km au plus."),
-  groups: z.array(z.enum(GROUPS), { message: "Choisis au moins un groupe d’allure." }).min(1, "Choisis au moins un groupe d’allure."),
+  km: km,
+  groups: groupIds.min(1, "Choisis au moins un groupe d’allure."),
   clubId: z.string().min(1).nullable(),
+  kind: z.enum(KINDS, { message: "Choisis un type de séance." }).optional(),
+  program: z
+    .object({
+      all: text.optional(),
+      parts: z
+        .array(z.object({ groups: groupIds.min(1, "Choisis les groupes de chaque programme."), km: km.optional(), text }))
+        .max(12)
+        .optional(),
+      notes: text.optional(),
+    })
+    .optional(),
 });
 
-const columns = (b: z.infer<typeof input>) => ({
+/** Drops empty parts, and groups that are not on this run. */
+function programColumn(b: z.infer<typeof input>) {
+  if (!b.program) return undefined;
+  const parts = (b.program.parts ?? [])
+    .map((p) => ({ ...p, groups: p.groups.filter((g) => b.groups.includes(g)) }))
+    .filter((p) => p.groups.length && (p.text || p.km));
+  const kept = programOf({ ...b.program, parts });
+  return Object.keys(kept).length ? kept : Prisma.DbNull;
+}
+
+/** `defs` is what check() returns: the chosen groups, as they are named now. */
+const columns = (b: z.infer<typeof input>, defs: GroupDef[]) => ({
   title: b.title,
   spot: b.place,
   meetingPoint: b.meeting || b.place,
@@ -171,20 +274,31 @@ const columns = (b: z.infer<typeof input>) => ({
   dateLabel: `${frDate(b.date)}, ${frTime(b.time)}`,
   estimatedDistanceKm: b.km,
   volume: `${b.km} km`,
-  targetPace: b.groups.join(", "),
-  recommendedGroupId: nearest("C", b.groups),
-  paceGroups: GROUPS.filter((g) => b.groups.includes(g)),
+  targetPace: defs.map((g) => g.id).join(", "),
+  recommendedGroupId: nearest(null, defs, defs),
+  paceGroups: defs,
+  typeLabel: b.kind,
+  program: programColumn(b),
   clubId: b.clubId,
   visibility: b.clubId ? ("members" as const) : ("public" as const),
 });
 
-async function check(b: z.infer<typeof input>, userId: string, previousClub?: string | null) {
+async function check(b: z.infer<typeof input>, userId: string, before?: Row): Promise<GroupDef[]> {
   if (isPast({ dateISO: b.date, timeMinutes: b.time })) {
     throw new ApiError(400, "PAST", "Ce départ est déjà passé. Choisis un autre moment.");
   }
-  if (b.clubId && b.clubId !== previousClub && !(await clubIdsOf(userId)).includes(b.clubId)) {
+  if (b.clubId && b.clubId !== before?.clubId && !(await clubIdsOf(userId)).includes(b.clubId)) {
     throw forbidden("Rejoins ce club avant d’y proposer une sortie.");
   }
+  const club = b.clubId ? await prisma.club.findUnique({ where: { id: b.clubId } }) : null;
+  // A run keeps the groups it already has, even if the club has since removed one.
+  const own = before && before.clubId === b.clubId ? groupsOf(before) : [];
+  const now = clubGroups(club?.groups);
+  const known = [...now, ...own.filter((g) => !now.some((x) => x.id === g.id))];
+  if (b.groups.some((id) => !known.some((g) => g.id === id))) {
+    throw new ApiError(400, "INVALID", "Ce groupe d’allure n’existe pas ici.");
+  }
+  return known.filter((g) => b.groups.includes(g.id));
 }
 
 export const listRuns: Handler = async (c) => {
@@ -215,13 +329,13 @@ export const listRuns: Handler = async (c) => {
 export const getRun: Handler = async (c) => detail(c.params[0], await c.viewer());
 
 /** Gives the next free bib. Rows are locked so two people never share one. */
-async function pin(tx: Prisma.TransactionClient, sessionId: string, userId: string, group: Group) {
+async function pin(tx: Prisma.TransactionClient, sessionId: string, userId: string, group: string) {
   const [run] = await tx.$queryRaw<Pick<Session, "cancelledAt" | "dateISO" | "timeMinutes" | "paceGroups">[]>`
     SELECT "cancelledAt", "dateISO", "timeMinutes", "paceGroups" FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
   if (!run) throw notFound("Sortie");
   if (run.cancelledAt) throw new ApiError(409, "CANCELLED", "Cette sortie est annulée.");
   if (isPast(run)) throw new ApiError(409, "PAST", "Cette sortie est déjà partie.");
-  if (!groupsOf(run).includes(group)) {
+  if (!idsOf(run).includes(group)) {
     throw new ApiError(400, "INVALID", "Ce groupe d’allure n’existe plus sur cette sortie.");
   }
   const key = { sessionId_userId: { sessionId, userId } };
@@ -238,15 +352,22 @@ async function pin(tx: Prisma.TransactionClient, sessionId: string, userId: stri
 export const createRun: Handler = async (c) => {
   const userId = await c.user();
   const b = await c.body(input);
-  await check(b, userId);
+  const defs = await check(b, userId);
   await activeUser(userId);
   const me = await prisma.appUser.findUnique({ where: { id: userId } });
+  const m = b.clubId
+    ? await prisma.clubMembership.findUnique({
+        where: { userId_clubId: { userId, clubId: b.clubId } },
+        include: { club: { select: { groups: true } } },
+      })
+    : null;
+  const group = placer({ paceGroups: defs, club: m?.club })(m?.homeGroupId ?? me?.paceGroup);
   const id = await prisma.$transaction(async (tx) => {
-    const s = await tx.session.create({
-      data: { ...columns(b), typeLabel: "Footing", hostUserId: userId, isCustom: true },
+    const made = await tx.session.create({
+      data: { ...columns(b, defs), typeLabel: b.kind ?? "Footing", hostUserId: userId, isCustom: true },
     });
-    await pin(tx, s.id, userId, nearest(asGroup(me?.paceGroup), b.groups));
-    return s.id;
+    await pin(tx, made.id, userId, group);
+    return made.id;
   });
   return detail(id, userId);
 };
@@ -295,17 +416,18 @@ export const patchRun: Handler = async (c) => {
   if (s.cancelledAt) throw new ApiError(409, "CANCELLED", "Cette sortie est annulée.");
   if (isPast(s)) throw new ApiError(409, "PAST", "Cette sortie est déjà partie.");
   const b = await c.body(input);
-  await check(b, userId, s.clubId);
-  const data = columns(b);
+  const defs = await check(b, userId, s);
+  const data = columns(b, defs);
+  const place = placer({ paceGroups: defs, club: b.clubId === s.clubId ? s.club : null });
   const after = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${s.id} FOR UPDATE`;
     const next = await tx.session.updateMany({ where: { id: s.id, cancelledAt: null }, data });
     if (!next.count) throw new ApiError(409, "CANCELLED", "Cette sortie est annulée.");
     const joined = await tx.sessionAttendance.findMany({ where: { sessionId: s.id, status: "joined" } });
     for (const a of joined) {
-      const g = asGroup(a.groupId);
-      if (!g || !b.groups.includes(g)) {
-        await tx.sessionAttendance.update({ where: { id: a.id }, data: { groupId: nearest(g, b.groups) } });
+      const g = place(a.groupId);
+      if (g !== a.groupId) {
+        await tx.sessionAttendance.update({ where: { id: a.id }, data: { groupId: g } });
       }
     }
     // Closing a public run to a club drops people who are not in it.
@@ -369,18 +491,96 @@ export const joinRun: Handler = async (c) => {
   const userId = await c.user();
   await activeUser(userId);
   const { s } = await load(c.params[0], userId);
-  const b = await c.body(z.object({ group: z.enum(GROUPS, { message: "Choisis ton allure." }) }));
+  const b = await c.body(z.object({ group: z.string({ message: "Choisis ton allure." }).max(3) }));
   await prisma.$transaction((tx) => pin(tx, s.id, userId, b.group));
   return detail(s.id, userId);
 };
 
 export const leaveRun: Handler = async (c) => {
   const userId = await c.user();
-  const { s } = await load(c.params[0], userId);
+  const { s, member } = await load(c.params[0], userId);
   if (isPast(s)) throw new ApiError(409, "PAST", "Cette sortie est déjà partie.");
+  // A club member can also say no without having joined first.
+  if (member) {
+    await prisma.sessionAttendance.upsert({
+      where: { sessionId_userId: { sessionId: s.id, userId } },
+      create: { sessionId: s.id, userId, status: "left" },
+      update: { status: "left" },
+    });
+    return detail(s.id, userId);
+  }
   await prisma.sessionAttendance.updateMany({
     where: { sessionId: s.id, userId, status: "joined" },
     data: { status: "left" },
   });
   return detail(s.id, userId);
+};
+
+/** Everyone in the club, plus whoever joined or came without being in it. */
+async function roster(id: string, viewer: string) {
+  const { s, staff } = await load(id, viewer);
+  if (!staff || !s.clubId) throw forbidden("Seuls les coachs du club voient les réponses et font l’appel.");
+  const [members, rows] = await Promise.all([
+    prisma.clubMembership.findMany({ where: { clubId: s.clubId, status: "approved" } }),
+    prisma.sessionAttendance.findMany({ where: { sessionId: id } }),
+  ]);
+  const row = new Map(rows.map((r) => [r.userId, r]));
+  const member = new Map(members.map((m) => [m.userId, m]));
+  const ids = new Set([
+    ...member.keys(),
+    ...rows.filter((r) => r.status === "joined" || r.present).map((r) => r.userId),
+  ]);
+  return { s, row, member, ids, open: !s.cancelledAt && (s.dateISO ?? "").slice(0, 10) <= moroccoNow().date };
+}
+
+async function rollOf(id: string, viewer: string): Promise<Roll> {
+  const { s, row, member, ids, open } = await roster(id, viewer);
+  const names = await namesOf([...ids]);
+  const now = clubGroups(s.club?.groups);
+  return {
+    id,
+    title: s.title,
+    date: (s.dateISO ?? "").slice(0, 10),
+    time: s.timeMinutes ?? 0,
+    groups: [...now, ...groupsOf(s).filter((g) => !now.some((x) => x.id === g.id))],
+    open,
+    taken: Boolean(s.rollAt),
+    people: [...ids]
+      .map((userId) => {
+        const r = row.get(userId);
+        const joined = r?.status === "joined" ? r.groupId : null;
+        return {
+          id: userId,
+          name: names.get(userId) ?? GONE,
+          group: joined ?? member.get(userId)?.homeGroupId ?? null,
+          answer: answerOf(r?.status),
+          present: r?.present ?? null,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, "fr")),
+  };
+}
+
+export const getRoll: Handler = async (c) => rollOf(c.params[0], await c.user());
+
+/** Saves the whole roll call: who is in the list came, everyone else didn't. */
+export const takeRoll: Handler = async (c) => {
+  const userId = await c.user();
+  const { s, ids, open } = await roster(c.params[0], userId);
+  if (s.cancelledAt) throw new ApiError(409, "CANCELLED", "Cette sortie est annulée.");
+  if (!open) throw new ApiError(409, "TOO_EARLY", "L’appel ouvre le jour de la sortie.");
+  const b = await c.body(z.object({ present: z.array(z.string()).max(2000) }));
+  const here = b.present.filter((id) => ids.has(id));
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${s.id} FOR UPDATE`;
+    await tx.sessionAttendance.createMany({
+      data: [...ids].map((id) => ({ sessionId: s.id, userId: id })),
+      skipDuplicates: true,
+    });
+    const where = { sessionId: s.id, userId: { in: [...ids] } };
+    await tx.sessionAttendance.updateMany({ where, data: { present: false } });
+    await tx.sessionAttendance.updateMany({ where: { sessionId: s.id, userId: { in: here } }, data: { present: true } });
+    await tx.session.update({ where: { id: s.id }, data: { rollAt: new Date() } });
+  });
+  return rollOf(s.id, userId);
 };

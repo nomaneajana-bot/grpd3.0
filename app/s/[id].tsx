@@ -3,14 +3,14 @@ import { useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GROUPS, type Group, type RunDetail } from "@/shared/types";
+import type { RunDetail } from "@/shared/types";
 import { post } from "@/src/api";
 import { Bib } from "@/src/Bib";
-import { bibText, frTime, kmText, plural, runMessage, sceneOf, shortDate, today, when } from "@/src/format";
+import { bibText, frTime, kmText, partTitle, plural, runKm, runMessage, sceneOf, shortDate, today, when } from "@/src/format";
 import { Scene } from "@/src/Scene";
 import { useSession } from "@/src/session";
 import { ShareSheet } from "@/src/ShareSheet";
-import { C, F, PACE } from "@/src/theme";
+import { C, colorOf, F } from "@/src/theme";
 import {
   anim,
   Avatar,
@@ -26,6 +26,7 @@ import {
   Notice,
   Page,
   Panel,
+  Rich,
   Round,
   Row,
   Section,
@@ -42,7 +43,7 @@ export default function RunPage() {
   const inset = useSafeAreaInsets();
   const toast = useToast();
   const { data: r, error, reload, setData } = useLoad<RunDetail>(`runs/${encodeURIComponent(id)}`);
-  const [picked, setPicked] = useState<Group | null>(GROUPS.find((x) => x === g) ?? null);
+  const [picked, setPicked] = useState<string | null>(g ?? null);
   const [sheet, setSheet] = useState<"share" | "cancel" | "leave" | null>(partager ? "share" : null);
   const [bib, setBib] = useState<"new" | "see" | null>(null);
   const act = useAction();
@@ -76,29 +77,29 @@ export default function RunPage() {
   }
 
   const open = !r.cancelled && !r.past;
-  const usual = me?.group ?? "C";
-  const nearest = [...r.groups].sort(
-    (a, b) => Math.abs(GROUPS.indexOf(a) - GROUPS.indexOf(usual)) - Math.abs(GROUPS.indexOf(b) - GROUPS.indexOf(usual)),
-  )[0];
-  const choice = r.mine?.group ?? (picked && r.groups.includes(picked) ? picked : nearest);
+  const choice = r.mine?.group ?? r.groups.find((x) => x.id === picked)?.id ?? r.usual;
 
-  const join = (group: Group) =>
+  // Your own group's part comes first.
+  const parts = [...(r.program.parts ?? [])].sort((a, b) => Number(b.groups.includes(choice)) - Number(a.groups.includes(choice)));
+
+  const join = (group: string) =>
     act.run(async () => {
       const had = r.mine;
       setData(await post<RunDetail>(`runs/${r.id}/join`, { group }));
       if (had) toast(`Tu passes dans le groupe ${group}`);
       else setBib("new");
     });
-  const pick = (group: Group) => {
+  const pick = (group: string) => {
     if (!open) return;
     if (!r.mine) setPicked(group);
     else if (group !== r.mine.group) void join(group);
   };
   const leave = () =>
     act.run(async () => {
+      const had = r.mine;
       setData(await post<RunDetail>(`runs/${r.id}/leave`));
       setSheet(null);
-      toast("Dossard rendu");
+      toast(had ? "Dossard rendu" : "C’est noté, tu ne viens pas");
     });
   const cancel = () =>
     act.run(async () => {
@@ -138,7 +139,7 @@ export default function RunPage() {
 
         <View style={s.facts}>
           <Fact big={frTime(r.time)} small={r.date <= today() || when(r.date) === "Demain" ? when(r.date) : shortDate(r.date)} />
-          <Fact big={kmText(r.km)} small="Distance" />
+          <Fact big={runKm(r)} small={r.kind} />
           <Fact big={String(r.total)} small={r.total > 1 ? "Inscrits" : "Inscrit"} />
         </View>
 
@@ -148,33 +149,76 @@ export default function RunPage() {
             <Button small look="plain" label="Annuler" style={{ flex: 1 }} onPress={() => setSheet("cancel")} />
           </View>
         ) : null}
+        {r.canManage ? <Button small look="plain" label="Copier pour une autre date" style={{ marginTop: 14 }} onPress={() => router.push(`/creer?copie=${r.id}`)} /> : null}
+
+        {r.staff && !r.cancelled ? (
+          <Button small look="sun" icon="check" label={r.date <= today() ? "Faire l’appel" : "Voir les réponses"} style={{ marginTop: 14 }} onPress={() => router.push(`/appel/${r.id}`)} />
+        ) : null}
+
+        {Object.keys(r.program).length ? (
+          <Section title="Le programme">
+            <View style={{ gap: 14 }}>
+              {r.program.all ? (
+                <View style={s.part}>
+                  <T v="heavy">Pour tous</T>
+                  <Rich>{r.program.all}</Rich>
+                </View>
+              ) : null}
+              {parts.map((p, i) => {
+                const yours = p.groups.includes(choice);
+                return (
+                  <View key={i} style={[s.part, yours && { borderColor: C.ink }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 5 }} aria-label={partTitle(p)}>
+                        {p.groups.map((g) => (
+                          <GroupTag key={g} group={g} />
+                        ))}
+                      </View>
+                      {p.km ? <T style={{ fontFamily: F.bib, fontSize: 25, lineHeight: 28 }}>{kmText(p.km)}</T> : null}
+                    </View>
+                    {p.text ? <Rich>{p.text}</Rich> : null}
+                  </View>
+                );
+              })}
+              {r.program.notes ? (
+                <View style={s.part}>
+                  <T v="heavy">À ne pas oublier</T>
+                  <Rich>{r.program.notes}</Rich>
+                </View>
+              ) : null}
+            </View>
+          </Section>
+        ) : null}
 
         <Section title={!open ? "Les groupes" : r.mine ? "Ton groupe" : "Choisis ton allure"}>
           <View role={open ? "radiogroup" : undefined} aria-label="Groupes d’allure" style={{ gap: 11 }}>
-            {r.groups.map((k) => {
+            {r.groups.map((c) => {
+              const k = c.id;
               const on = open && choice === k;
-              const c = PACE[k];
+              const color = colorOf(k);
               const inside = (
                 <>
-                  <View style={[s.letter, { backgroundColor: on ? C.white : c.color }]}>
-                    <T v="heavy" style={{ fontSize: 26, lineHeight: 32 }}>
+                  <View style={[s.letter, { backgroundColor: on ? C.white : color }]}>
+                    <T v="heavy" style={{ fontSize: k.length > 1 ? 21 : 26, lineHeight: 32 }}>
                       {k}
                     </T>
                   </View>
                   <View style={{ flex: 1 }}>
                     <T v="heavy" style={{ fontSize: 18 }}>
-                      {c.pace} /km
+                      {c.pace ? `${c.pace} /km` : c.name || `Groupe ${k}`}
                     </T>
-                    <T v="small" style={on && { color: C.ink }}>
-                      {c.label}
-                    </T>
+                    {c.pace && c.name ? (
+                      <T v="small" style={on && { color: C.ink }}>
+                        {c.name}
+                      </T>
+                    ) : null}
                   </View>
                   <T v="small" style={on && { color: C.ink }}>
                     {r.counts[k] ? plural(r.counts[k], "coureur") : "Place libre"}
                   </T>
                 </>
               );
-              const look = [s.group, on && { backgroundColor: c.color, boxShadow: `0 5px 0 ${C.ink}` }];
+              const look = [s.group, on && { backgroundColor: color, boxShadow: `0 5px 0 ${C.ink}` }];
               return open ? (
                 <Pressable key={k} role="radio" aria-checked={on} disabled={act.busy} onPress={() => pick(k)} style={look}>
                   {inside}
@@ -233,6 +277,15 @@ export default function RunPage() {
             )}
           </Panel>
           {r.mine && open ? <LinkButton label="Je ne viens plus" onPress={() => setSheet("leave")} /> : null}
+          {!r.mine && open && r.asks ? (
+            r.answer === "no" ? (
+              <T v="soft" style={{ textAlign: "center", marginTop: 14 }}>
+                Tu as répondu que tu ne viens pas.
+              </T>
+            ) : (
+              <LinkButton label="Je ne viens pas" onPress={() => void leave()} />
+            )
+          ) : null}
         </Section>
       </View>
 
@@ -299,7 +352,9 @@ export default function RunPage() {
 
 const Fact = ({ big, small }: { big: string; small: string }) => (
   <View style={s.fact}>
-    <T style={{ fontFamily: F.bib, fontSize: 28, lineHeight: 31 }}>{big}</T>
+    <T numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: F.bib, fontSize: big.length > 8 ? 21 : 28, lineHeight: 31 }}>
+      {big}
+    </T>
     <T v="small">{small}</T>
   </View>
 );
@@ -319,6 +374,7 @@ const s = StyleSheet.create({
     paddingRight: 14,
     boxShadow: `0 4px 0 ${C.line}`,
   },
+  part: { backgroundColor: C.white, borderRadius: 22, borderWidth: 2.5, borderColor: C.white, padding: 15, gap: 8, boxShadow: `0 4px 0 ${C.line}` },
   letter: { width: 52, height: 52, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   win: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 },
 });

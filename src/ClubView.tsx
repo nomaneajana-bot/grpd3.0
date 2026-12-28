@@ -4,16 +4,16 @@ import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 
-import type { ClubDetail, ClubPerson } from "@/shared/types";
+import { type ClubDetail, type ClubPerson, type GroupDef } from "@/shared/types";
 
 import { api, post } from "./api";
 import { ClubForm } from "./ClubForm";
-import { plural, siteUrl } from "./format";
+import { addDays, plural, siteUrl, today, weekMessage } from "./format";
 import { RunCard } from "./RunCard";
 import { useSession } from "./session";
 import { ShareSheet } from "./ShareSheet";
-import { C } from "./theme";
-import { Avatar, Button, Empty, ErrorText, Failed, LinkButton, Loading, Logo, Notice, Page, Panel, Round, Row, Section, Sheet, T, TABS, useAction, useToast } from "./ui";
+import { C, colorOf } from "./theme";
+import { Avatar, Button, Chip, Choice, Empty, ErrorText, Failed, Field, GroupTag, LinkButton, Loading, Logo, Notice, Page, Panel, Round, Row, Section, Sheet, T, TABS, useAction, useToast } from "./ui";
 import { useLoad } from "./useLoad";
 
 const ROLE = { admin: "Responsable", coach: "Coach", member: undefined };
@@ -34,12 +34,14 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
   const { data: k, error, reload, setData } = useLoad<ClubDetail>(`clubs/${encodeURIComponent(id)}`);
   const act = useAction();
   const [invite, setInvite] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"invite" | "edit" | "leave" | null>(null);
+  const [sheet, setSheet] = useState<"invite" | "edit" | "leave" | "week" | "groups" | null>(null);
   const [person, setPerson] = useState<ClubPerson | null>(null);
 
-  const change = (who: ClubPerson, action: string, done: string) =>
+  const [only, setOnly] = useState<string | null>(null);
+
+  const change = (who: ClubPerson, action: string, done: string, group?: string | null) =>
     act.run(async () => {
-      setData(await post<ClubDetail>(`clubs/${id}/members/${who.id}`, { action }));
+      setData(await post<ClubDetail>(`clubs/${id}/members/${who.id}`, { action, group }));
       setPerson(null);
       toast(done);
     });
@@ -52,6 +54,9 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
 
   const inside = k?.status === "approved";
   const boss = inside && k.role !== "member";
+  const week = (k?.runs ?? []).filter((r) => r.date < addDays(today(), 7));
+  const inGroup = (g: string) => (k?.people ?? []).filter((p) => (g === "none" ? !p.group : p.group === g));
+  const shown = only ? inGroup(only) : (k?.people ?? []);
   return (
     <Page title={k?.name ?? "Club"} bottom={onBack ? 40 : TABS}>
       <View style={[s.top, { paddingTop: Math.max(18, inset.top) }]}>
@@ -78,6 +83,11 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
             {boss ? (
               <Section>
                 <Button look="sun" icon="link" label="Inviter des coureurs" busy={act.busy && !person && !sheet} onPress={() => void openInvite()} />
+                <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
+                  <Button small look="plain" icon="plus" label="Séance" style={{ flex: 1 }} onPress={() => router.push(`/creer?club=${id}`)} />
+                  <Button small look="plain" icon="check" label="Présences" style={{ flex: 1 }} onPress={() => router.push(`/presences/${id}`)} />
+                </View>
+                {week.length ? <Button small look="plain" icon="share" label="Envoyer le programme de la semaine" style={{ marginTop: 14 }} onPress={() => setSheet("week")} /> : null}
               </Section>
             ) : k.status === "pending" ? (
               <Notice>Ta demande est envoyée. Un responsable du club doit l’accepter.</Notice>
@@ -99,6 +109,30 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
               </Section>
             ) : null}
             {!sheet && !person ? <ErrorText>{act.error}</ErrorText> : null}
+
+            {inside && k.people.some((p) => p.id === me?.id && !p.group) ? (
+              <Section title="Ton groupe dans ce club">
+                <View role="group" aria-label="Ton groupe" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {k.groups.map((g) => (
+                    <Chip
+                      key={g.id}
+                      label={[g.name ? `${g.id} ${g.name}` : g.id, g.pace].filter(Boolean).join(", ")}
+                      color={colorOf(g.id)}
+                      on={false}
+                      onPress={() =>
+                        void act.run(async () => {
+                          setData(await post<ClubDetail>(`clubs/${id}/group`, { group: g.id }));
+                          toast(`Tu es dans le groupe ${g.id}`);
+                        })
+                      }
+                    />
+                  ))}
+                </View>
+                <T v="small" style={{ marginTop: 10 }}>
+                  Si tu hésites, laisse ton coach choisir. Lui seul pourra ensuite le changer.
+                </T>
+              </Section>
+            ) : null}
 
             {k.requests.length ? (
               <Section title={plural(k.requests.length, "demande")}>
@@ -142,19 +176,35 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
 
             {inside ? (
               <Section title="Les membres">
+                {boss || k.people.some((p) => p.group) ? (
+                  <View role="group" aria-label="Groupes" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                    <Chip label={`Tous, ${k.people.length}`} on={!only} onPress={() => setOnly(null)} />
+                    {k.groups.map(({ id: g }) => (
+                      <Chip key={g} label={`${g}, ${inGroup(g).length}`} color={colorOf(g)} on={only === g} onPress={() => setOnly(g)} />
+                    ))}
+                    {inGroup("none").length ? <Chip label={`Sans groupe, ${inGroup("none").length}`} on={only === "none"} onPress={() => setOnly("none")} /> : null}
+                  </View>
+                ) : null}
                 <Panel>
-                  {k.people.map((p, i) => (
+                  {!shown.length ? (
+                    <T v="soft" style={{ paddingVertical: 16 }}>
+                      {only === "none" ? "Tout le monde a un groupe." : "Personne dans ce groupe pour l’instant."}
+                    </T>
+                  ) : null}
+                  {shown.map((p, i) => (
                     <Row
                       key={p.id}
                       first={!i}
                       left={<Avatar name={p.name} i={i} />}
                       title={p.id === me?.id ? `${p.name} (toi)` : p.name}
                       note={ROLE[p.role]}
-                      link={boss && p.id !== me?.id}
-                      onPress={boss && p.id !== me?.id ? () => setPerson(p) : undefined}
+                      right={p.group ? <GroupTag group={p.group} /> : undefined}
+                      link={boss}
+                      onPress={boss ? () => setPerson(p) : undefined}
                     />
                   ))}
                 </Panel>
+                {boss ? <LinkButton label="Changer les groupes" onPress={() => setSheet("groups")} /> : null}
                 <LinkButton label="Quitter le club" onPress={() => setSheet("leave")} />
               </Section>
             ) : null}
@@ -172,6 +222,17 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
             message={`Rejoins ${k.name} sur grpd : ${siteUrl()}/c/${invite}`}
             more={<LinkButton label="Changer le lien" onPress={() => void openInvite(true)} />}
           />
+          <ShareSheet open={sheet === "week"} onClose={() => setSheet(null)} title="Le programme de la semaine" message={weekMessage(k.name, week)} />
+          <Sheet open={sheet === "groups"} onClose={() => setSheet(null)} title="Les groupes" text="Du plus rapide au plus tranquille. Le sigle est ce qui s’affiche partout : M, A, B1. Si tu retires un groupe ou changes son sigle, ses coureurs seront à replacer.">
+            <GroupsForm
+              start={k.groups}
+              onSave={async (groups) => {
+                setData(await api<ClubDetail>("PATCH", `clubs/${id}`, { groups }));
+                setSheet(null);
+                toast("Groupes mis à jour");
+              }}
+            />
+          </Sheet>
           <Sheet open={sheet === "edit"} onClose={() => setSheet(null)} title="Modifier le club">
             <ClubForm
               start={{ name: k.name, city: k.city }}
@@ -210,14 +271,31 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
           </Sheet>
           <Sheet open={person !== null} onClose={() => setPerson(null)} title={person?.name ?? ""} text={person ? (ROLE[person.role] ?? "Membre") : ""}>
             <ErrorText>{act.error}</ErrorText>
-            {person && k.role === "admin" ? (
-              person.role === "admin" ? (
-                <Button look="plain" label="Retirer le rôle de responsable" onPress={() => void change(person, "demote", `${person.name} redevient membre`)} />
-              ) : (
-                <Button look="sun" label="Nommer responsable" onPress={() => void change(person, "promote", `${person.name} est responsable`)} />
-              )
+            {person ? (
+              <Choice label="Groupe">
+                {k.groups.map(({ id: g, name }) => (
+                  <Chip
+                    key={g}
+                    label={name ? `${g} ${name}` : g}
+                    color={colorOf(g)}
+                    on={person.group === g}
+                    onPress={() => void change(person, "group", `${person.name} passe dans le groupe ${g}`, g)}
+                  />
+                ))}
+                {person.group ? <Chip label="Sans groupe" on={false} onPress={() => void change(person, "group", `${person.name} n’a plus de groupe`, null)} /> : null}
+              </Choice>
             ) : null}
-            {person && (k.role === "admin" || person.role === "member") ? (
+            {person && person.id !== me?.id && k.role === "admin" ? (
+              <>
+                {person.role === "member" ? (
+                  <Button look="sun" label="Nommer coach" onPress={() => void change(person, "coach", `${person.name} est coach`)} />
+                ) : (
+                  <Button look="plain" label="Redevient simple membre" onPress={() => void change(person, "demote", `${person.name} redevient membre`)} />
+                )}
+                {person.role !== "admin" ? <Button look="plain" label="Nommer responsable" onPress={() => void change(person, "promote", `${person.name} est responsable`)} /> : null}
+              </>
+            ) : null}
+            {person && person.id !== me?.id && (k.role === "admin" || person.role === "member") ? (
               <Button label="Retirer du club" onPress={() => void change(person, "remove", `${person.name} n’est plus dans le club`)} />
             ) : null}
             <Button look="plain" label="Fermer" onPress={() => setPerson(null)} />
@@ -228,7 +306,40 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
   );
 }
 
+function GroupsForm({ start, onSave }: { start: GroupDef[]; onSave: (l: GroupDef[]) => Promise<void> }) {
+  const [list, setList] = useState(start);
+  const { busy, error, run } = useAction();
+  const set = (i: number, more: Partial<GroupDef>) => setList(list.map((g, x) => (x === i ? { ...g, ...more } : g)));
+  return (
+    <>
+      {list.map((g, i) => (
+          <View key={i} role="group" aria-label={`Groupe ${i + 1}`} style={s.groupRow}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ width: 74 }}>
+                <Field label="Sigle" value={g.id} maxLength={3} autoCapitalize="characters" onChangeText={(id) => set(i, { id: id.toUpperCase() })} style={{ textAlign: "center" }} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Field label="Nom" value={g.name} maxLength={20} placeholder="Facultatif" onChangeText={(name) => set(i, { name })} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Field label="Allure" value={g.pace} maxLength={20} placeholder="5:00 à 5:45" onChangeText={(pace) => set(i, { pace })} />
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              {i ? <LinkButton label="Monter" onPress={() => setList([...list.slice(0, i - 1), g, list[i - 1], ...list.slice(i + 1)])} /> : <View />}
+              {list.length > 1 ? <LinkButton label={`Retirer ${g.id}`} onPress={() => setList(list.filter((_, x) => x !== i))} /> : null}
+            </View>
+          </View>
+      ))}
+      {list.length < 10 ? <Button look="plain" icon="plus" label="Ajouter un groupe" onPress={() => setList([...list, { id: "", name: "", pace: "" }])} /> : null}
+      <Button label="Enregistrer" busy={busy} onPress={() => void run(() => onSave(list))} />
+      <ErrorText>{error}</ErrorText>
+    </>
+  );
+}
+
 const s = StyleSheet.create({
+  groupRow: { borderBottomWidth: 2, borderBottomColor: C.well, paddingBottom: 6 },
   top: {
     backgroundColor: C.pink,
     paddingHorizontal: 18,

@@ -15,6 +15,7 @@ export const ICONS = {
   bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
   search: "M11 18a7 7 0 100-14 7 7 0 000 14zM16 16l5 5",
   edit: "M4 20l1-5L16 4l4 4L9 19z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
   doc: "M6 3h9l4 4v14H6zM9 12h7M9 16h7",
 } as const;
 export type IconName = keyof typeof ICONS;

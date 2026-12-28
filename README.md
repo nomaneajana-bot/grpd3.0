@@ -14,7 +14,7 @@ Une app pour courir en groupe : trouver une sortie, choisir son allure, prendre 
 | `prisma/` | Database tables and migrations |
 | `scripts/` | Local server, full walk-through test, Vercel build, icon drawing |
 
-To change colours, type or pace groups, edit `src/theme.ts`. Every picture is drawn in `src/art.ts`.
+To change colours or type, edit `src/theme.ts`. The default pace groups are in `shared/types.ts`; each club can set its own in the app. Every picture is drawn in `src/art.ts`.
 
 `docs/` and `product/` describe the app **before** December 2026. They are kept as records.
 

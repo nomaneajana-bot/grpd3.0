@@ -238,6 +238,138 @@ step("Karim asks to join the club, Salma accepts", async () => {
   await see(karim, "Karim (toi)");
 });
 
+step("The coach sets the club's groups, places people and names a coach", async () => {
+  await salma.goto(`${SITE}/club`);
+  await btn(salma, "Changer les groupes").click();
+  const group = (n: number) => salma.getByRole("group", { name: `Groupe ${n}`, exact: true });
+  await group(2).getByLabel("Sigle").fill("b1");
+  await group(2).getByLabel("Nom").fill("Confirmés");
+  await group(2).getByLabel("Allure").fill("4:50 à 5:20");
+  await group(3).getByLabel("Sigle").fill("B2");
+  await btn(salma, "Ajouter un groupe").click();
+  await group(5).getByLabel("Sigle").fill("M");
+  await group(5).getByLabel("Nom").fill("Marathon");
+  for (const n of [5, 4, 3, 2]) await group(n).getByRole("button", { name: "Monter" }).click();
+  await shot(salma, "21-groupes");
+  await btn(salma, "Enregistrer").click();
+  await see(salma, "Groupes mis à jour");
+  await btn(salma, /Lina/).click();
+  await btn(salma, "B1 Confirmés").click();
+  await see(salma, "Lina passe dans le groupe B1");
+  await btn(salma, /^B1, 1/).click();
+  await see(salma, "Lina");
+  await btn(salma, /^Tous/).click();
+  await btn(salma, /Karim/).click();
+  await shot(salma, "22-membre");
+  await btn(salma, "Nommer coach").click();
+  await see(salma, "Karim est coach");
+  await shot(salma, "23-club-coach");
+});
+
+step("Karim picks a group, once", async () => {
+  await karim.goto(`${SITE}/club`);
+  await heading(karim, "Ton groupe dans ce club");
+  await btn(karim, "M Marathon").click();
+  await see(karim, "Tu es dans le groupe M");
+  await karim.reload();
+  await btn(karim, "Séance").waitFor();
+  assert.equal(await karim.getByRole("heading", { name: "Ton groupe dans ce club" }).count(), 0);
+});
+
+let session = "";
+step("Karim, now coach, publishes a session with a program for several groups, then copies it", async () => {
+  await btn(karim, "Séance").click();
+  await heading(karim, "Nouvelle sortie");
+  await fill(karim, "Nom de la sortie", "Piste du mardi");
+  await fill(karim, "Lieu", "Stade Mohammed V");
+  await btn(karim, "Fractionné").click();
+  await fill(karim, "Pour tous", "*20 min* d’échauffement\nÉducatifs");
+  const part = (n: number) => karim.getByRole("group", { name: `Programme ${n}`, exact: true });
+  const chip = (n: number, g: string) => part(n).getByRole("button", { name: g, exact: true });
+  await btn(karim, "Ajouter un programme par groupe").click();
+  for (const g of ["M", "A", "B1"]) await chip(1, g).click();
+  await part(1).getByLabel("Distance en km").fill("12,5");
+  await part(1).getByLabel("Ce qu’il faut courir").fill("8 x 400 m, récupération 1 min");
+  await btn(karim, "Autre groupe, autre programme").click();
+  await part(2).getByLabel("Distance en km").fill("6");
+  await btn(karim, "Publier la sortie").click();
+  await see(karim, "Choisis les groupes de chaque programme.");
+  for (const g of ["B2", "D"]) await chip(2, g).click();
+  await part(2).getByLabel("Ce qu’il faut courir").fill("6 x 200 m, récupération 1 min 30");
+  await fill(karim, "À ne pas oublier", "Eau et gels\nParcours : https://connect.garmin.com/modern/course/1");
+  await shot(karim, "24-seance");
+  await btn(karim, "Publier la sortie").click();
+  await heading(karim, "Partage la sortie");
+  await see(karim, /Groupes M, A et B1, 12,5 km/);
+  session = karim.url().split("?")[0];
+  await btn(karim, "Copier le message").click();
+
+  await karim.goto(session);
+  await btn(karim, "Copier pour une autre date").click();
+  await heading(karim, "Nouvelle sortie");
+  assert.equal(await karim.getByLabel("Nom de la sortie").inputValue(), "Piste du mardi");
+  assert.equal(await part(1).getByLabel("Distance en km").inputValue(), "12,5");
+  await part(1).getByLabel("Ce qu’il faut courir").fill("10 x 400 m, récupération 1 min");
+  await btn(karim, "Publier la sortie").click();
+  await heading(karim, "Partage la sortie");
+  assert.notEqual(karim.url().split("?")[0], session);
+  await karim.goto(`${SITE}/club`);
+  await see(karim, "6 à 12,5 km");
+  assert.equal(await karim.getByRole("heading", { name: "Piste du mardi" }).count(), 2);
+  await btn(karim, "Envoyer le programme de la semaine").click();
+  await see(karim, /Programme de la semaine, Corniche Runners[\s\S]*6 x 200 m/);
+  await shot(karim, "25-semaine");
+  await btn(karim, "Copier le message").click();
+});
+
+step("Lina sees her group's program and says she is not coming; then she is", async () => {
+  await lina.goto(session);
+  await heading(lina, "Le programme");
+  await see(lina, "8 x 400 m");
+  await lina.getByRole("link", { name: "connect.garmin.com/modern/course/1" }).waitFor();
+  assert.equal(await lina.getByText("*20 min*").count(), 0, "stars become bold");
+  assert.equal(await lina.getByRole("radio", { name: /Confirmés/ }).filter({ visible: true }).getAttribute("aria-checked"), "true", "her coach's group");
+  await shot(lina, "26-programme");
+  assert.equal(await lina.getByRole("button", { name: "Voir les réponses" }).count(), 0);
+  await btn(lina, "Je ne viens pas").click();
+  await see(lina, "Tu as répondu que tu ne viens pas.");
+  await karim.goto(session);
+  await btn(karim, "Voir les réponses").click();
+  await heading(karim, "Ne viennent pas, 1");
+  await heading(karim, "Sans réponse, 1");
+  await shot(karim, "27-reponses");
+  await btn(lina, "Prendre mon dossard").click();
+  await heading(lina, "Dossard accroché !");
+  await lina.goto(`${SITE}/appel/${session.split("/").pop()}`);
+  await see(lina, "Seuls les coachs du club");
+});
+
+step("Karim takes attendance on the day and sees who comes", async () => {
+  // The day of the session arrives.
+  const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  await prisma.session.update({ where: { id: session.split("/").pop() }, data: { dateISO: yesterday } });
+  await karim.goto(`${SITE}/club`);
+  await btn(karim, "Présences").click();
+  await btn(karim, /Piste du mardi/).click();
+  await heading(karim, "L’appel");
+  await btn(karim, "Cocher tous les inscrits").click();
+  await btn(karim, "Enregistrer, 2 sur 3").waitFor();
+  await karim.getByRole("checkbox", { name: "Salma" }).click();
+  await karim.getByRole("checkbox", { name: "Karim" }).click();
+  await see(karim, "pas encore enregistrés");
+  await shot(karim, "28-appel");
+  await btn(karim, "Enregistrer, 2 sur 3").click();
+  await see(karim, "Appel enregistré");
+  await karim.reload();
+  assert.equal(await karim.getByRole("checkbox", { name: "Salma" }).getAttribute("aria-checked"), "true");
+  assert.equal(await karim.getByRole("checkbox", { name: "Karim" }).getAttribute("aria-checked"), "false");
+  await karim.goto(`${SITE}/club`);
+  await btn(karim, "Présences").click();
+  await see(karim, "2 sur 3");
+  await see(karim, "0 sur 1");
+  await shot(karim, "29-presences");
+});
+
 step("Salma hands the club to Karim and leaves", async () => {
   await btn(salma, "Quitter le club").click();
   await btn(salma, "Quitter le club").click();
@@ -249,7 +381,7 @@ step("Salma hands the club to Karim and leaves", async () => {
   await btn(salma, "Quitter le club").click();
   await btn(salma, "Quitter le club").click();
   await heading(salma, "Cours avec un club");
-  await karim.reload();
+  await karim.goto(`${SITE}/club`);
   await btn(karim, "Inviter des coureurs").waitFor();
 });
 

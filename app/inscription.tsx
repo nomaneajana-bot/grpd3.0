@@ -2,11 +2,11 @@ import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 
-import { CITIES, GROUPS, type Group, type Me } from "@/shared/types";
+import { CITIES, GROUP_DEFS, type Group, type Me } from "@/shared/types";
 import { post } from "@/src/api";
 import { AuthPage, safeNext, TextLink } from "@/src/AuthPage";
 import { useSession } from "@/src/session";
-import { PACE } from "@/src/theme";
+import { colorOf } from "@/src/theme";
 import { Button, Chip, Choice, ErrorText, Field, T, useAction } from "@/src/ui";
 
 export default function SignUp() {
@@ -48,8 +48,8 @@ export default function SignUp() {
         ))}
       </Choice>
       <Choice label="Ton allure habituelle, au kilomètre">
-        {GROUPS.map((g) => (
-          <Chip key={g} label={`${g}, ${PACE[g].pace}`} on={f.group === g} color={PACE[g].color} onPress={() => setF({ ...f, group: g })} />
+        {GROUP_DEFS.map(({ id: g, pace }) => (
+          <Chip key={g} label={`${g}, ${pace}`} on={f.group === g} color={colorOf(g)} onPress={() => setF({ ...f, group: g })} />
         ))}
       </Choice>
       <View style={{ marginTop: 28 }}>

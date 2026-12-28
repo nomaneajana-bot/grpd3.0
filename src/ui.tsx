@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -29,13 +30,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
-import type { Group } from "@/shared/types";
-
 import { messageOf } from "./api";
 import type { SceneKind } from "./art";
 import { ICONS, type IconName } from "./icons";
 import { Scene } from "./Scene";
-import { C, F, FACES, PACE, WIDTH } from "./theme";
+import { C, colorOf, F, FACES, WIDTH } from "./theme";
 import type { Failure } from "./useLoad";
 
 /** Web only: names an animation declared in public/index.html */
@@ -71,6 +70,32 @@ export const Icon = ({ name, size = 22, color = C.ink, width = 2.3 }: { name: Ic
     <Path d={ICONS[name]} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
+
+const MARKS = /(https?:\/\/[^\s<>]+)|\*{1,2}([^*\n]+)\*{1,2}/g;
+
+/** Text a coach typed: *bold*, as on WhatsApp, and links that open */
+export function Rich({ children }: { children: string }) {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of children.matchAll(MARKS)) {
+    out.push(children.slice(at, m.index));
+    const url = m[1];
+    out.push(
+      url ? (
+        <Text key={m.index} role="link" onPress={() => void Linking.openURL(url)} style={{ fontFamily: F.bold, color: C.pink, textDecorationLine: "underline" }}>
+          {url.replace(/^https?:\/\/(www\.)?/, "")}
+        </Text>
+      ) : (
+        <Text key={m.index} style={{ fontFamily: F.bold }}>
+          {m[2]}
+        </Text>
+      ),
+    );
+    at = m.index + m[0].length;
+  }
+  out.push(children.slice(at));
+  return <T selectable>{out}</T>;
+}
 
 /* ---------- buttons ---------- */
 
@@ -176,8 +201,8 @@ export function Avatar({ name, i = 0, size = 40, style }: { name: string; i?: nu
   );
 }
 
-export const GroupTag = ({ group, size = 30 }: { group: Group; size?: number }) => (
-  <View style={[s.center, { width: size, height: size, borderRadius: size / 3, backgroundColor: PACE[group].color }]}>
+export const GroupTag = ({ group, size = 30 }: { group: string; size?: number }) => (
+  <View style={[s.center, { minWidth: size, height: size, borderRadius: size / 3, paddingHorizontal: group.length > 1 ? size / 5 : 0, backgroundColor: colorOf(group) }]}>
     <T v="heavy" style={{ fontSize: size * 0.52, lineHeight: size * 0.7 }}>
       {group}
     </T>

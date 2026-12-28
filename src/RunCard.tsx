@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import type { RunSummary } from "@/shared/types";
 
-import { frTime, kmText, plural, sceneOf, when } from "./format";
+import { frTime, plural, runKm, sceneOf, when } from "./format";
 import { Scene } from "./Scene";
 import { C, F } from "./theme";
 import { Avatar, GroupTag, T } from "./ui";
@@ -29,13 +29,13 @@ export function RunCard({ run: r, me }: { run: RunSummary; me?: string }) {
             {r.title}
           </T>
           <T v="soft" style={{ marginTop: 4 }}>
-            {when(r.date)}, {r.place}, {kmText(r.km)}
+            {when(r.date)}, {r.place}, {runKm(r)}{r.kind === "Footing" ? "" : `, ${r.kind.toLowerCase()}`}
           </T>
           {r.club ? <T v="small">{r.clubOnly ? `Réservée au club ${r.club.name}` : `Club ${r.club.name}`}</T> : null}
           <View style={s.foot}>
-            <View style={{ flexDirection: "row", gap: 5 }} aria-label={`Groupes ${r.groups.join(", ")}`}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 1, gap: 5 }} aria-label={`Groupes ${r.groups.map((g) => g.id).join(", ")}`}>
               {r.groups.map((g) => (
-                <GroupTag key={g} group={g} />
+                <GroupTag key={g.id} group={g.id} />
               ))}
             </View>
             <View style={{ flexDirection: "row", alignItems: "center" }}>

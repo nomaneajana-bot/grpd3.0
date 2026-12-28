@@ -1,22 +1,17 @@
 import { Platform } from "react-native";
 
-import { frDate, frTime, moroccoNow } from "@/shared/time";
-import type { RunSummary } from "@/shared/types";
+import { addDays, frDate, frTime, moroccoNow } from "@/shared/time";
+import type { Part, RunSummary } from "@/shared/types";
 
 import type { SceneKind } from "./art";
 
-export { frTime };
+export { addDays, frTime };
 export const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 export const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
 export const kmText = (km: number) => `${String(km).replace(".", ",")} km`;
 export const bibText = (n: number) => String(n).padStart(2, "0");
 
 export const today = () => moroccoNow().date;
-export function addDays(date: string, n: number) {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
 const part = (date: string, o: Intl.DateTimeFormatOptions) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("fr-FR", { ...o, timeZone: "UTC" });
 
@@ -46,5 +41,35 @@ export function sceneOf(r: Pick<RunSummary, "place" | "time">): SceneKind {
 
 export const siteUrl = () =>
   Platform.OS === "web" ? window.location.origin : (process.env.EXPO_PUBLIC_API_URL ?? "");
-export const runMessage = (r: RunSummary) =>
-  `${r.title}\n${when(r.date)} à ${frTime(r.time)}, ${r.place}\n${kmText(r.km)}, ${plural(r.total, "inscrit")}\nPrends ton dossard : ${siteUrl()}/s/${r.id}`;
+/** « 6 à 12 km » when the groups run different distances */
+export function runKm(r: Pick<RunSummary, "km" | "program">) {
+  const each = (r.program.parts ?? []).flatMap((p) => p.km ?? []);
+  const low = Math.min(...each, r.km);
+  return low < r.km ? `${String(low).replace(".", ",")} à ${kmText(r.km)}` : kmText(r.km);
+}
+
+export const partTitle = (p: Pick<Part, "groups">) =>
+  `${p.groups.length > 1 ? "Groupes" : "Groupe"} ${p.groups.length > 1 ? `${p.groups.slice(0, -1).join(", ")} et ${p.groups.at(-1)}` : p.groups[0]}`;
+
+/** The program as plain text, with WhatsApp's *bold* */
+export const programText = (r: RunSummary) =>
+  [
+    r.program.all,
+    ...(r.program.parts ?? []).map((p) => `*${partTitle(p)}${p.km ? `, ${kmText(p.km)}` : ""}*${p.text ? `\n${p.text}` : ""}`),
+    r.program.notes && `*À ne pas oublier*\n${r.program.notes}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .replace(/\*\*/g, "*");
+export const runMessage = (r: RunSummary) => {
+  const program = programText(r);
+  return `${r.title}\n${when(r.date)} à ${frTime(r.time)}, ${r.place}\n${runKm(r)}, ${plural(r.total, "inscrit")}\n${program ? `\n${program}\n\n` : ""}Prends ton dossard : ${siteUrl()}/s/${r.id}`;
+};
+/** Every session of the next seven days, to send to the club in one go */
+export const weekMessage = (club: string, runs: RunSummary[]) =>
+  [
+    `Programme de la semaine, ${club}`,
+    ...runs.map((r) =>
+      [`${cap(frDate(r.date))}, ${frTime(r.time)}, ${r.place}`, `${r.title}, ${runKm(r)}`, programText(r), `${siteUrl()}/s/${r.id}`].filter(Boolean).join("\n"),
+    ),
+  ].join("\n\n");
