@@ -1,343 +1,117 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Text,
-  View,
-  StyleSheet,
-} from "react-native";
-import { router, useFocusEffect, type Href } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Link, router } from "expo-router";
+import { useState } from "react";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DiscoveryFilters } from "@/components/home/DiscoveryFilters";
-import { HomeHeader } from "@/components/home/HomeHeader";
-import {
-  NEXT_OUTING_DOCK_COLLAPSED,
-  NextOutingDock,
-} from "@/components/home/NextOutingDock";
-import { OrganiseAction } from "@/components/home/OrganiseAction";
-import { OutingRow } from "@/components/home/OutingRow";
-import { homeTheme as h } from "@/constants/homeTheme";
-import {
-  createApiClient,
-  getMyMemberships,
-  getMySessions,
-  listSessions,
-} from "@/lib/api";
-import { resolveApiTransport } from "@/lib/api/mode";
-import {
-  countConfirmedUpcoming,
-  buildHomeDayOptions,
-  filterDiscoverySessions,
-  joinedIdSet,
-  resolveCityLabel,
-  selectNextOuting,
-  toLocalDateISO,
-  type HomeActivityFilter,
-} from "@/lib/homeViewModel";
-import { getAuthUser } from "@/lib/authStore";
-import { displayInitial, resolveDisplayName } from "@/lib/displayName";
-import { DEMO_MODE } from "@/lib/featureFlags";
-import { getJoinedSessions } from "@/lib/joinedSessionsStore";
-import { setMesSortiesBadgeCount } from "@/lib/mesSortiesBadge";
-import { getRunnerProfile } from "@/lib/profileStore";
-import {
-  apiSessionToSessionData,
-  getAllSessionsIncludingStored,
-  type SessionData,
-} from "@/lib/sessionData";
-import { getUserSessions } from "@/lib/sessionStore";
-import type { ClubMembership } from "@/types/api";
+import type { RunSummary } from "@/shared/types";
+import { Days } from "@/src/Days";
+import { addDays, bibText, frTime, plural, today, when, whenShort } from "@/src/format";
+import { RunCard } from "@/src/RunCard";
+import { Scene } from "@/src/Scene";
+import { useSession } from "@/src/session";
+import { C, F } from "@/src/theme";
+import { Button, Empty, Failed, Icon, Loading, Logo, Page, Round, T, TABS } from "@/src/ui";
+import { useLoad } from "@/src/useLoad";
 
-/**
- * Authenticated Accueil — discovery first, next outing pinned as dock.
- *
- * Intentionally NO NewMemberIntro / home-new-member-intro / BIENVENUE card.
- * Header → filters (Tout/Course/Marche) → outing list or quiet empty line.
- * Cache-bust note: 2026-11-17-accueil-no-bienvenue
- */
-export default function HomeScreen() {
-  const scrollRef = useRef<ScrollView>(null);
+export default function Home() {
+  const { me } = useSession();
+  const inset = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [day, setDay] = useState<string | null>(null);
+  const { data, error, reload } = useLoad<RunSummary[]>(me ? `runs?city=${encodeURIComponent(me.city)}` : "runs");
 
-  const [activityFilter, setActivityFilter] =
-    useState<HomeActivityFilter>("all");
-  const [selectedDayISO, setSelectedDayISO] = useState(() => toLocalDateISO());
-  const dayOptions = useMemo(() => buildHomeDayOptions(7), []);
-  const [query, setQuery] = useState("");
-  const [sessions, setSessions] = useState<SessionData[]>([]);
-  const [memberships, setMemberships] = useState<ClubMembership[]>([]);
-  const [joinedIds, setJoinedIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [profileInitial, setProfileInitial] = useState("?");
-  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    const now = new Date();
-    const from = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const client = createApiClient();
-    const transport = await resolveApiTransport();
-    // Connected Production must not merge the local demo catalog (Youssef, etc.).
-    const useLocalCatalog = DEMO_MODE || transport.useMock;
-    try {
-      const [authUser, runner] = await Promise.all([
-        getAuthUser(),
-        getRunnerProfile(),
-      ]);
-      setProfileInitial(
-        displayInitial(resolveDisplayName({ profile: runner, authUser })),
-      );
-      setProfileAvatarUrl(runner?.avatarUrl?.trim() || null);
-    } catch {
-      setProfileInitial("?");
-      setProfileAvatarUrl(null);
-    }
-    const results = await Promise.allSettled([
-      listSessions(client, { from }),
-      useLocalCatalog
-        ? getUserSessions().catch(async () => getAllSessionsIncludingStored())
-        : Promise.resolve([] as SessionData[]),
-      useLocalCatalog
-        ? getAllSessionsIncludingStored()
-        : Promise.resolve([] as SessionData[]),
-      getJoinedSessions(),
-      getMyMemberships(client),
-      // Server attendance (joined/requested) so "Ta prochaine" and the badge
-      // survive a new device or a fresh sign-in, incl. club-only outings.
-      useLocalCatalog
-        ? Promise.resolve({ sessions: [] })
-        : getMySessions(client),
-    ]);
-
-    const merged = new Map<string, SessionData>();
-    const absorb = (list: SessionData[]) => {
-      list.forEach((s) => merged.set(s.id, s));
-    };
-    if (useLocalCatalog && results[2].status === "fulfilled") {
-      absorb(results[2].value);
-    }
-    if (useLocalCatalog && results[1].status === "fulfilled") {
-      absorb(results[1].value);
-    }
-    if (results[0].status === "fulfilled") {
-      absorb(
-        (results[0].value.sessions ?? []).map(apiSessionToSessionData),
-      );
-    }
-
-    if (results[5].status === "fulfilled") {
-      absorb((results[5].value.sessions ?? []).map(apiSessionToSessionData));
-    }
-
-    const joined =
-      results[3].status === "fulfilled" ? results[3].value : [];
-    const jids = joinedIdSet(joined);
-    for (const id of jids) {
-      const s = merged.get(id);
-      if (s && !s.attendanceStatus) {
-        merged.set(id, { ...s, attendanceStatus: "joined" });
-      }
-    }
-
-    setSessions([...merged.values()]);
-    setJoinedIds(jids);
-    if (results[4].status === "fulfilled") {
-      setMemberships(results[4].value.memberships ?? []);
-    } else {
-      setMemberships([]);
-    }
-    setError(results[0].status === "rejected");
-    setLoading(false);
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  // Only a confirmed upcoming registration — never soft-promote an unjoined discovery item.
-  const nextOuting = useMemo(
-    () => selectNextOuting(sessions, joinedIds),
-    [sessions, joinedIds],
-  );
-  const upcomingJoinedCount = useMemo(
-    () => countConfirmedUpcoming(sessions, joinedIds),
-    [sessions, joinedIds],
-  );
-  const discovery = useMemo(
-    () =>
-      filterDiscoverySessions(
-        sessions,
-        activityFilter,
-        query,
-        nextOuting?.id ?? null,
-        selectedDayISO,
-      ),
-    [sessions, activityFilter, query, nextOuting?.id, selectedDayISO],
-  );
-  const cityLabel = useMemo(
-    () => resolveCityLabel({ memberships, query }),
-    [memberships, query],
-  );
-
-  useEffect(() => {
-    setMesSortiesBadgeCount(upcomingJoinedCount);
-  }, [upcomingJoinedCount]);
-
-  const openSession = (id: string) => {
-    router.push(`/session/${id}` as Href);
-  };
-
-  const dockClearance = nextOuting ? NEXT_OUTING_DOCK_COLLAPSED + 20 : 0;
-  const scrollPadBottom = 28 + dockClearance;
+  const runs = data ?? [];
+  const next = runs.find((r) => r.mine && !r.cancelled);
+  const shown = day ? runs.filter((r) => r.date === day) : runs;
+  const days = Array.from({ length: 14 }, (_, i) => addDays(today(), i));
+  const tall = Math.round(Math.min(520, Math.max(next || !me ? 510 : 430, height * 0.62)));
 
   return (
-    <SafeAreaView
-      style={styles.safe}
-      edges={["top"]}
-      testID="home-accueil"
-    >
-      <View style={styles.frame}>
-        <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={[
-            styles.content,
-            { paddingBottom: scrollPadBottom },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          refreshControl={
-            <RefreshControl
-              refreshing={loading}
-              onRefresh={() => void load()}
-              tintColor={h.primary}
-            />
-          }
-        >
-          <HomeHeader
-            cityLabel={cityLabel}
-            selectedDayISO={selectedDayISO}
-            onDayChange={setSelectedDayISO}
-            dayOptions={dayOptions}
-            query={query}
-            onQueryChange={setQuery}
-            onCityPress={() => {}}
-            onCitySelect={(city) => setQuery(city)}
-            profileInitial={profileInitial}
-            profileAvatarUrl={profileAvatarUrl}
-          />
-
-          <View style={styles.section}>
-            <DiscoveryFilters
-              value={activityFilter}
-              onChange={setActivityFilter}
-            />
-
-            {error ? (
-              <View style={styles.errorBox} testID="home-error">
-                <Text style={styles.errorText}>
-                  Les sorties en ligne ne sont pas disponibles pour le moment.
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Réessayer"
-                  onPress={() => void load()}
-                  style={styles.retryBtn}
-                  testID="home-retry"
-                >
-                  <Text style={styles.retryText}>Réessayer</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {loading && !sessions.length ? (
-              <ActivityIndicator
-                color={h.primary}
-                style={{ marginVertical: 16 }}
-              />
-            ) : discovery.length ? (
-              <View style={styles.list} testID="home-discovery-list">
-                {discovery.map((s) => (
-                  <OutingRow
-                    key={s.id}
-                    session={s}
-                    onPress={() => openSession(s.id)}
-                  />
-                ))}
-              </View>
-            ) : (
-              <View style={styles.emptyBox} testID="home-discovery-empty">
-                <Text style={styles.emptyText}>
-                  Aucune sortie pour ce filtre.
-                </Text>
-              </View>
-            )}
+    <Page title={me ? "Sorties" : "grpd"} bottom={me ? TABS : 40}>
+      <View style={[s.hero, { height: tall }]}>
+        <Scene kind="corniche" height={tall} runners={4} arrive lift={next || !me ? 84 : 0} />
+        <View style={[StyleSheet.absoluteFill, { paddingTop: Math.max(16, inset.top) }]}>
+          <View style={s.top}>
+            <Logo />
+            {me ? <Round label="Mon profil" text={me.name[0].toUpperCase()} onPress={() => router.navigate("/profil")} /> : null}
           </View>
-
-          <View style={styles.hairline} />
-
-          <OrganiseAction
-            onPress={() => router.push("/session/create" as Href)}
-          />
-        </ScrollView>
-
-        {nextOuting ? (
-          <NextOutingDock
-            session={nextOuting}
-            onOpenDetails={() => openSession(nextOuting.id)}
-            bottomOffset={10}
-          />
-        ) : null}
+          <T v="hero" style={{ color: C.white, paddingHorizontal: 18, paddingTop: 20, maxWidth: 390 }}>
+            {!me ? "Cours avec du monde." : next ? `${whenShort(next.date)}, tu cours.` : "On court quand\u00a0?"}
+          </T>
+          {!me ? (
+            <View style={s.next}>
+              <Button look="sun" label="Créer mon compte" onPress={() => router.push("/inscription")} />
+            </View>
+          ) : next ? (
+            <View style={s.next}>
+              <Link href={`/s/${next.id}`} asChild>
+                <Pressable style={s.strip}>
+                  <View style={s.num}>
+                    <T style={{ fontFamily: F.bib, fontSize: 32, lineHeight: 36 }}>{bibText(next.mine!.bib)}</T>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <T v="heavy">
+                      {next.place}, {frTime(next.time)}
+                    </T>
+                    <T v="small">
+                      {next.total > 1 ? `Avec ${plural(next.total - 1, "coureur")}, groupe ${next.mine!.group}` : `Groupe ${next.mine!.group}`}
+                    </T>
+                  </View>
+                  <Icon name="go" />
+                </Pressable>
+              </Link>
+            </View>
+          ) : null}
+        </View>
       </View>
-    </SafeAreaView>
+      {!me ? (
+        <View style={{ paddingHorizontal: 18, paddingTop: 24 }}>
+          <Button look="plain" label="J’ai déjà un compte" onPress={() => router.push("/connexion")} />
+        </View>
+      ) : null}
+
+      <T v="h2" style={{ paddingHorizontal: 18, paddingTop: 28, paddingBottom: 12 }}>
+        {me ? `Sorties à ${me.city}` : "Les prochaines sorties"}
+      </T>
+      <Days days={days} value={day} onChange={setDay} all={runs.length} />
+      <View style={{ paddingHorizontal: 18, paddingTop: 16, gap: 18 }}>
+        {error && !data ? (
+          <Failed error={error} retry={reload} />
+        ) : !data ? (
+          <Loading />
+        ) : shown.length ? (
+          shown.map((r) => <RunCard key={r.id} run={r} me={me?.name} />)
+        ) : (
+          <Empty
+            kind="parc"
+            title={day ? `Personne ne court ${when(day).toLowerCase()}` : "Aucune sortie prévue"}
+            text="Propose une sortie, les autres suivront."
+            action={<Button label="Créer une sortie" onPress={() => router.push(me ? "/creer" : "/inscription?next=/creer")} />}
+          />
+        )}
+      </View>
+    </Page>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: h.canvas },
-  frame: { flex: 1, position: "relative" },
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: h.space.xs,
-    gap: h.space.md,
-    width: "100%",
-    maxWidth: 960,
-    alignSelf: "center",
+const s = StyleSheet.create({
+  hero: {
+    backgroundColor: C.pink,
+    borderBottomLeftRadius: 36,
+    borderBottomRightRadius: 36,
+    overflow: "hidden",
+    boxShadow: `0 7px 0 ${C.pinkDark}`,
   },
-  hairline: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(190,202,190,0.45)",
-    marginVertical: 0,
-  },
-  section: { gap: h.space.sm, marginTop: 0 },
-  list: { marginTop: 4, gap: 12 },
-  errorBox: {
-    backgroundColor: "#FDECEA",
-    borderRadius: h.radiusDiscovery,
-    padding: h.space.lg,
-    gap: 12,
-  },
-  errorText: { ...h.type.bodySm, color: h.danger },
-  retryBtn: {
-    alignSelf: "flex-start",
-    minHeight: h.touchMin,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: h.danger,
+  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 18, minHeight: 46 },
+  next: { position: "absolute", left: 14, right: 14, bottom: 18 },
+  strip: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    gap: 12,
+    backgroundColor: C.white,
+    borderRadius: 22,
+    padding: 10,
+    boxShadow: "0 5px 0 rgba(6,43,58,.3)",
   },
-  retryText: { ...h.type.label, color: h.danger },
-  emptyBox: {
-    paddingVertical: h.space.md,
-  },
-  emptyText: {
-    ...h.type.bodySm,
-    color: h.textSecondary,
-  },
+  num: { width: 62, height: 54, borderRadius: 9, borderWidth: 2.5, borderColor: C.ink, alignItems: "center", justifyContent: "center" },
 });

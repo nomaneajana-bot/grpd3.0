@@ -1,6 +1,4 @@
-# Bundled UI fonts (SIL Open Font License)
+# Archivo (SIL Open Font License, see OFL-Archivo.txt)
 
-- **Space Grotesk** — headlines / labels (`@expo-google-fonts/space-grotesk`) — see `OFL-SpaceGrotesk.txt`
-- **Hanken Grotesk** — body (`@expo-google-fonts/hanken-grotesk`) — see `OFL-HankenGrotesk.txt`
-
-Source of visual truth: Noa-Stito (Google AI Studio). Bundled locally for Expo (no network font loads at runtime).
+Six fixed cuts of the variable font from google/fonts, reduced to Latin characters:
+Medium (width 100, weight 500), Bold (100, 740), Heavy (100, 850), Title (112, 850), Logo (125, 900), Bib (66, 900).

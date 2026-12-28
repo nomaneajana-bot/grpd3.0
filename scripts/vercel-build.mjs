@@ -1,0 +1,16 @@
+// Vercel runs this for every branch. Only the live site may change the
+// database; a preview build must never migrate it.
+import { execSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const run = (cmd) => execSync(cmd, { stdio: "inherit" });
+
+run("npx prisma generate");
+if (process.env.VERCEL_ENV === "production") run("npx prisma migrate deploy");
+else console.log("Not the live site: database migrations skipped.");
+run("npm run build:web");
+
+// The picture shown when a link is shared needs the site's full address.
+const host = process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL;
+const site = process.env.PUBLIC_URL?.replace(/\/$/, "") ?? (host ? `https://${host}` : "");
+writeFileSync("dist/index.html", readFileSync("dist/index.html", "utf8").replaceAll("%SITE%", site));

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#e6194f" />
+    <title>grpd</title>
+    <meta name="description" content="Trouve une sortie près de chez toi, choisis ton allure et prends ton dossard." />
+    <meta property="og:title" content="grpd, cours avec du monde" />
+    <meta property="og:description" content="Trouve une sortie près de chez toi, choisis ton allure et prends ton dossard." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="%SITE%/partage.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="apple-touch-icon" href="/icone.png" />
+    <style id="expo-reset">
+      html, body { height: 100%; }
+      body { margin: 0; overflow: hidden; background: #e1f5f2; color-scheme: light; }
+      #root { display: flex; height: 100%; flex: 1; }
+      .scene { overflow: hidden; }
+      .scene svg { display: block; width: 100%; height: 100%; }
+      .r2 { opacity: 0; }
+      :focus { outline: none; }
+      :focus-visible { outline: 3px solid #062b3a; outline-offset: 3px; }
+      input { outline-offset: 0 !important; }
+      input[type="time"] { appearance: none; -webkit-appearance: none; }
+      .pack { animation: arrive 1.5s cubic-bezier(.22,1,.36,1) both; }
+      .pack .r1, .pack .r2 { animation: flip .3s steps(1) 6; }
+      .pack .r2 { animation-name: flop; }
+      @keyframes arrive { from { transform: translateX(-430px); } }
+      @keyframes flip { 50% { opacity: 0; } }
+      @keyframes flop { 50% { opacity: 1; } }
+      [data-anim="slam"] { animation: slam .6s cubic-bezier(.22,1,.36,1) both; }
+      @keyframes slam { from { transform: translateY(-70vh) rotate(-14deg); } 60% { transform: translateY(0) rotate(2deg); } }
+      [data-anim="up"] { animation: up .35s cubic-bezier(.22,1,.36,1); }
+      @keyframes up { from { transform: translateY(100%); } }
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+    </style>
+  </head>
+  <body>
+    <noscript>Active JavaScript pour utiliser grpd.</noscript>
+    <div id="root"></div>
+  </body>
+</html>
