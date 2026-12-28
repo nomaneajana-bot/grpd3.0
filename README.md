@@ -41,7 +41,7 @@ npm run build:web && npm run e2e      # three people using the built site
 
 ## Online (Vercel)
 
-The live build applies database migrations. Preview builds never do. Settings:
+The live build applies database migrations. Preview builds do not, unless their branch sets `TEST_DATABASE=yes` next to its own `DATABASE_URL`. Settings:
 
 | Name | Needed | For |
 |---|---|---|

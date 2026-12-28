@@ -1,9 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 
 import type { ApiEnvelope } from "@/shared/types";
 
-// On the web the server is on the same address. A phone build needs the URL.
-const BASE = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
+// A website always talks to its own server, so a preview never reaches the
+// live one, whatever EXPO_PUBLIC_API_URL says. Phone builds need the URL.
+const BASE = Platform.OS === "web" ? "" : (process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ?? "");
 const KEY = "grpd.session";
 
 let token: string | null = null;

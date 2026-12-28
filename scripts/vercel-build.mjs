@@ -1,12 +1,13 @@
 // Vercel runs this for every branch. Only the live site may change the
-// database; a preview build must never migrate it.
+// database. Previews can share its address, so they never migrate, unless the
+// branch has its own test database and says so with TEST_DATABASE=yes.
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const run = (cmd) => execSync(cmd, { stdio: "inherit" });
 
 run("npx prisma generate");
-if (process.env.VERCEL_ENV === "production") run("npx prisma migrate deploy");
+if (process.env.VERCEL_ENV === "production" || process.env.TEST_DATABASE === "yes") run("npx prisma migrate deploy");
 else console.log("Not the live site: database migrations skipped.");
 run("npm run build:web");
 
