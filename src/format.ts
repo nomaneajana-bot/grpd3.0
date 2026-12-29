@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 
 import { addDays, frDate, frTime, moroccoNow } from "@/shared/time";
-import type { Part, RunSummary } from "@/shared/types";
+import type { Answer, Part, RunSummary } from "@/shared/types";
 
 import type { SceneKind } from "./art";
 
@@ -73,3 +73,6 @@ export const weekMessage = (club: string, runs: RunSummary[]) =>
       [`${cap(frDate(r.date))}, ${frTime(r.time)}, ${r.place}`, `${r.title}, ${runKm(r)}`, programText(r), `${siteUrl()}/s/${r.id}`].filter(Boolean).join("\n"),
     ),
   ].join("\n\n");
+
+/** A reply, as the coach reads it */
+export const answerText = (a: Answer) => (a === "yes" ? "Inscrit" : a === "no" ? "Prévenu, ne vient pas" : "Sans réponse");

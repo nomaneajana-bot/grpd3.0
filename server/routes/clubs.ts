@@ -8,7 +8,7 @@ import { type Attendance, CITIES, type ClubDetail, type ClubSummary } from "../.
 import { ApiError, forbidden, notFound, type Ctx, type Handler } from "../http";
 import { prisma } from "../prisma";
 import { limit } from "../rateLimit";
-import { cancelRuns, clubGroups, namesOf, summaries } from "./runs";
+import { cancelRuns, clubGroups, kindGroupsOf, namesOf, summaries } from "./runs";
 
 const clubName = z
   .string({ required_error: "Donne un nom au club." })
@@ -31,7 +31,6 @@ const groups = z
   .min(1, "Garde au moins un groupe.")
   .max(10, "10 groupes au plus.")
   .refine((l) => new Set(l.map((g) => g.id)).size === l.length, "Deux groupes ont le même sigle.");
-const noGroup = () => new ApiError(400, "INVALID", "Ce groupe n’existe pas dans le club.");
 
 const include = {
   _count: { select: { memberships: { where: { status: "approved" } } } },
@@ -53,7 +52,7 @@ const toSummary = (c: Row, viewer: string | null): ClubSummary => {
   };
 };
 
-async function load(id: string) {
+export async function loadClub(id: string) {
   const club = await prisma.club.findUnique({ where: { id }, include });
   if (!club) throw notFound("Club");
   return club;
@@ -62,15 +61,15 @@ async function load(id: string) {
 const canRun = (club: Row, userId: string) =>
   club.memberships.some((m) => m.userId === userId && m.status === "approved" && m.role !== "member");
 
-async function managed(c: Ctx) {
+export async function managed(c: Ctx) {
   const userId = await c.user();
-  const club = await load(c.params[0]);
+  const club = await loadClub(c.params[0]);
   if (!canRun(club, userId)) throw forbidden("Seuls les responsables du club peuvent faire ça.");
   return { club, userId };
 }
 
-async function detail(id: string, viewer: string | null): Promise<ClubDetail> {
-  const club = await load(id);
+export async function clubDetail(id: string, viewer: string | null): Promise<ClubDetail> {
+  const club = await loadClub(id);
   const base = toSummary(club, viewer);
   const inside = base.status === "approved";
   const boss = inside && base.role !== "member";
@@ -83,6 +82,7 @@ async function detail(id: string, viewer: string | null): Promise<ClubDetail> {
     name: names.get(m.userId) ?? m.displayName ?? "Coureur",
     role: m.role,
     group: m.homeGroupId,
+    byKind: kindGroupsOf(m, base.groups),
   });
   const order = { admin: 0, coach: 1, member: 2 };
   return {
@@ -100,7 +100,7 @@ async function detail(id: string, viewer: string | null): Promise<ClubDetail> {
 }
 
 /** Every change to a club's members goes through this lock. */
-const locked = <T>(clubId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+export const locked = <T>(clubId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
   prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM clubs WHERE id = ${clubId} FOR UPDATE`;
     return fn(tx);
@@ -193,10 +193,10 @@ export const createClub: Handler = async (c) => {
       memberships: { create: { userId, role: "admin", status: "approved" } },
     },
   });
-  return detail(club.id, userId);
+  return clubDetail(club.id, userId);
 };
 
-export const getClub: Handler = async (c) => detail(c.params[0], await c.user());
+export const getClub: Handler = async (c) => clubDetail(c.params[0], await c.user());
 
 export const patchClub: Handler = async (c) => {
   const { club, userId } = await managed(c);
@@ -217,12 +217,12 @@ export const patchClub: Handler = async (c) => {
       });
     }
   });
-  return detail(club.id, userId);
+  return clubDetail(club.id, userId);
 };
 
 export const requestClub: Handler = async (c) => {
   const userId = await c.user();
-  const club = await load(c.params[0]);
+  const club = await loadClub(c.params[0]);
   if (club.visibility !== "public") throw forbidden("Ce club se rejoint sur invitation.");
   await locked(club.id, async (tx) => {
     const key = { userId_clubId: { userId, clubId: club.id } };
@@ -232,38 +232,23 @@ export const requestClub: Handler = async (c) => {
     else if (m.status === "rejected")
       await tx.clubMembership.update({ where: key, data: { status: "pending" } });
   });
-  return detail(club.id, userId);
+  return clubDetail(club.id, userId);
 };
 
 export const leaveClub: Handler = async (c) => {
   const userId = await c.user();
-  const club = await load(c.params[0]);
+  const club = await loadClub(c.params[0]);
   await removeFromClub(club.id, userId, { origin: c.origin });
   return {};
 };
 
-/** A member picks their own group once. After that, only a coach moves them. */
-export const chooseGroup: Handler = async (c) => {
-  const userId = await c.user();
-  const club = await load(c.params[0]);
-  const { group } = await c.body(z.object({ group: z.string({ message: "Choisis ton groupe." }) }));
-  if (!clubGroups(club.groups).some((g) => g.id === group)) throw noGroup();
-  const done = await prisma.clubMembership.updateMany({
-    where: { clubId: club.id, userId, status: "approved", homeGroupId: null },
-    data: { homeGroupId: group },
-  });
-  if (!done.count) throw forbidden("Ton groupe est déjà choisi. Demande à ton coach pour en changer.");
-  return detail(club.id, userId);
-};
-
-/** POST /clubs/:id/members/:userId — accept, refuse, remove, change role, put in a group */
+/** POST /clubs/:id/members/:userId — accept, refuse, remove, change role */
 export const manageMember: Handler = async (c) => {
   const { club, userId } = await managed(c);
   const target = c.params[1];
-  const { action, group } = await c.body(
+  const { action } = await c.body(
     z.object({
-      action: z.enum(["accept", "refuse", "remove", "promote", "coach", "demote", "group"]),
-      group: z.string().nullable().optional(),
+      action: z.enum(["accept", "refuse", "remove", "promote", "coach", "demote"]),
     }),
   );
   const myRole = club.memberships.find((m) => m.userId === userId)!.role;
@@ -273,7 +258,7 @@ export const manageMember: Handler = async (c) => {
     if (target === userId) throw new ApiError(400, "INVALID", "Utilise « Quitter le club ».");
     if (t.role !== "member" && myRole !== "admin") throw forbidden();
     await removeFromClub(club.id, target, { origin: c.origin });
-    return detail(club.id, userId);
+    return clubDetail(club.id, userId);
   }
   await locked(club.id, async (tx) => {
     const key = { userId_clubId: { userId: target, clubId: club.id } };
@@ -282,13 +267,6 @@ export const manageMember: Handler = async (c) => {
       if (m?.status !== "pending") throw new ApiError(409, "GONE", "Cette demande a déjà été traitée.");
       if (action === "refuse") await tx.clubMembership.delete({ where: key });
       else await tx.clubMembership.update({ where: key, data: { status: "approved", role: "member" } });
-      return;
-    }
-    if (action === "group") {
-      if (m?.status !== "approved") throw notFound("Membre");
-      const { groups: now } = await tx.club.findUniqueOrThrow({ where: { id: club.id } });
-      if (group && !clubGroups(now).some((g) => g.id === group)) throw noGroup();
-      await tx.clubMembership.update({ where: key, data: { homeGroupId: group ?? null } });
       return;
     }
     if (myRole !== "admin") throw forbidden();
@@ -304,7 +282,7 @@ export const manageMember: Handler = async (c) => {
       data: { role: action === "promote" ? "admin" : action === "coach" ? "coach" : "member" },
     });
   });
-  return detail(club.id, userId);
+  return clubDetail(club.id, userId);
 };
 
 // No 0/O or 1/I/L, so a code can be read aloud.
@@ -338,7 +316,7 @@ async function invited(c: Ctx) {
 
 export const getInvite: Handler = async (c) => {
   const inv = await invited(c);
-  return toSummary(await load(inv.clubId), await c.viewer());
+  return toSummary(await loadClub(inv.clubId), await c.viewer());
 };
 
 export const acceptInvite: Handler = async (c) => {
@@ -356,7 +334,7 @@ export const acceptInvite: Handler = async (c) => {
       await tx.clubMembership.update({ where: key, data: { status: "approved", role: "member" } });
     }
   });
-  return detail(inv.clubId, userId);
+  return clubDetail(inv.clubId, userId);
 };
 
 /** Absent, but had said so */

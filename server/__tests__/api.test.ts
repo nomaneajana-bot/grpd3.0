@@ -479,11 +479,54 @@ test("coach: named by the admin, can run the club but not name others", async ()
   assert.equal((await act(c, "coach", b)).status, 403);
   assert.equal((await act(c, "promote", b)).status, 403);
   assert.equal((await act(a, "remove", b)).status, 403);
-  assert.equal((await act(c, "group", c, { group: "A" })).status, 403);
-  assert.equal((await act(c, "group", b, { group: "Z" })).status, 400);
-  assert.equal((await act(c, "group", b, { group: "B" })).data.people.find((p) => p.id === c.me.id)!.group, "B");
   assert.equal((await api("PATCH", `clubs/${k.id}`, { groups: CLUB_GROUPS }, b)).status, 200, "a coach sets the groups");
-  assert.equal((await act(c, "group", b, { group: null })).data.people.find((p) => p.id === c.me.id)!.group, null);
+});
+
+test("coach: default groups follow into every session, with changes for one session, one kind, or many people", async () => {
+  const [a, b, c, d, out] = [await person("Coach Omar"), await person("Bilal"), await person("Chama"), await person("Driss"), await person("Dehors")];
+  const k = await club(a, [b, c, d]);
+  const ids = [b, c, d].map((x) => x.me.id);
+  const place = (users: string[], group: string | null, by = a, kind?: string) => api<ClubDetail>("POST", `clubs/${k.id}/groups`, { users, group, kind }, by);
+  const one = (r: string, users: string[], group: string, always = false, by = a) => api<Roll>("POST", `runs/${r}/groups`, { users, group, always }, by);
+  const seen = async (r: string) => Object.fromEntries((await api<Roll>("GET", `runs/${r}/roll`, null, a)).data.people.map((p) => [p.name, p.group]));
+  const all = ["A", "B", "C", "D"];
+
+  assert.equal((await place(ids, "A", b)).status, 403);
+  assert.equal((await place(ids, "Z")).status, 400);
+  assert.equal((await place([], "A")).status, 400);
+  assert.deepEqual((await place([...ids, out.me.id], "B")).data.people.filter((p) => p.group === "B").length, 3, "three at once, and nobody from outside");
+
+  const track = await make(a, { clubId: k.id, kind: "Fractionné", groups: all });
+  const later = await make(a, { clubId: k.id, kind: "Fractionné", groups: all, date: day(9) });
+  const easy = await make(a, { clubId: k.id, kind: "Footing", groups: ["C", "D"] });
+  assert.deepEqual(await seen(track.id), { "Coach Omar": "C", Bilal: "B", Chama: "B", Driss: "B" });
+  assert.equal((await seen(easy.id)).Bilal, "C", "the closest group when theirs is not on the session");
+
+  // One session only.
+  assert.equal((await one(track.id, [b.me.id], "A", false, c)).status, 403);
+  assert.equal((await one(track.id, [b.me.id], "A", false, out)).status, 403);
+  assert.equal((await one(easy.id, [b.me.id], "A")).status, 400);
+  const moved = (await one(track.id, [b.me.id, c.me.id, out.me.id], "A")).data;
+  assert.deepEqual(moved.people.map((p) => [p.name, p.group, p.answer]), [["Bilal", "A", null], ["Chama", "A", null], ["Coach Omar", "C", "yes"], ["Driss", "B", null]]);
+  assert.equal((await seen(later.id)).Bilal, "B", "the next session is not touched");
+  assert.equal((await api<RunDetail>("GET", `runs/${track.id}`, null, b)).data.usual, "A", "the runner sees it");
+  assert.equal((await api<RunDetail>("GET", `runs/${track.id}`, null, b)).data.total, 1, "being placed is not joining");
+
+  // Someone who joined follows a new default; a change made for one session stays.
+  await api("POST", `runs/${later.id}/join`, { group: "B" }, d);
+  await api("POST", `runs/${track.id}/join`, { group: "A" }, b);
+  await place(ids, "D");
+  assert.deepEqual(await seen(later.id), { "Coach Omar": "C", Bilal: "D", Chama: "D", Driss: "D" });
+  assert.deepEqual(await seen(track.id), { "Coach Omar": "C", Bilal: "A", Chama: "A", Driss: "D" });
+
+  // Every session of that kind, and no other.
+  await one(track.id, [d.me.id, c.me.id], "B", true);
+  assert.deepEqual(await seen(later.id), { "Coach Omar": "C", Bilal: "D", Chama: "B", Driss: "B" });
+  assert.equal((await seen(track.id)).Chama, "B");
+  assert.equal((await seen(easy.id)).Driss, "D");
+  assert.equal((await seen((await make(a, { clubId: k.id, kind: "Fractionné", groups: all })).id)).Driss, "B", "new sessions too");
+  assert.deepEqual((await place([d.me.id], null, a, "Fractionné")).data.people.find((p) => p.id === d.me.id)!.byKind, {});
+  assert.equal((await seen(later.id)).Driss, "D", "back to the usual group");
 });
 
 test("coach: replies, roll call and attendance", async () => {

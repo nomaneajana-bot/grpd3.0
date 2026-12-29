@@ -39,9 +39,15 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
 
   const [only, setOnly] = useState<string | null>(null);
 
-  const change = (who: ClubPerson, action: string, done: string, group?: string | null) =>
+  const change = (who: ClubPerson, action: string, done: string) =>
     act.run(async () => {
-      setData(await post<ClubDetail>(`clubs/${id}/members/${who.id}`, { action, group }));
+      setData(await post<ClubDetail>(`clubs/${id}/members/${who.id}`, { action }));
+      setPerson(null);
+      toast(done);
+    });
+  const place = (who: ClubPerson, group: string | null, done: string, kind?: string) =>
+    act.run(async () => {
+      setData(await post<ClubDetail>(`clubs/${id}/groups`, { users: [who.id], group, kind }));
       setPerson(null);
       toast(done);
     });
@@ -176,6 +182,9 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
 
             {inside ? (
               <Section title="Les membres">
+                {boss ? (
+                  <Button small look="plain" icon="club" label="Placer les coureurs" style={{ marginBottom: 16 }} onPress={() => router.push(`/groupes/${id}`)} />
+                ) : null}
                 {boss || k.people.some((p) => p.group) ? (
                   <View role="group" aria-label="Groupes" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
                     <Chip label={`Tous, ${k.people.length}`} on={!only} onPress={() => setOnly(null)} />
@@ -272,17 +281,24 @@ export function ClubView({ id, onBack, above, below, onLeft }: { id: string; onB
           <Sheet open={person !== null} onClose={() => setPerson(null)} title={person?.name ?? ""} text={person ? (ROLE[person.role] ?? "Membre") : ""}>
             <ErrorText>{act.error}</ErrorText>
             {person ? (
-              <Choice label="Groupe">
+              <Choice label="Groupe habituel">
                 {k.groups.map(({ id: g, name }) => (
                   <Chip
                     key={g}
                     label={name ? `${g} ${name}` : g}
                     color={colorOf(g)}
                     on={person.group === g}
-                    onPress={() => void change(person, "group", `${person.name} passe dans le groupe ${g}`, g)}
+                    onPress={() => void place(person, g, `${person.name} passe dans le groupe ${g}`)}
                   />
                 ))}
-                {person.group ? <Chip label="Sans groupe" on={false} onPress={() => void change(person, "group", `${person.name} n’a plus de groupe`, null)} /> : null}
+                {person.group ? <Chip label="Sans groupe" on={false} onPress={() => void place(person, null, `${person.name} n’a plus de groupe`)} /> : null}
+              </Choice>
+            ) : null}
+            {person && Object.keys(person.byKind).length ? (
+              <Choice label="Sauf pour">
+                {Object.entries(person.byKind).map(([kind, g]) => (
+                  <Chip key={kind} label={`${kind} : ${g}, retirer`} on={false} onPress={() => void place(person, null, `${person.name} reprend son groupe habituel`, kind)} />
+                ))}
               </Choice>
             ) : null}
             {person && person.id !== me?.id && k.role === "admin" ? (

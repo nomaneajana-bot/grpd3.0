@@ -4,14 +4,11 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { type Answer, type Roll, type RollPerson } from "@/shared/types";
 import { post } from "@/src/api";
-import { frTime, plural, when } from "@/src/format";
+import { answerText, frTime, plural, when } from "@/src/format";
 import { useSession } from "@/src/session";
 import { C, colorOf } from "@/src/theme";
 import { Avatar, Button, Chip, ErrorText, Failed, goBack, GroupTag, Header, Icon, LinkButton, Loading, Page, Panel, Row, Section, T, useAction, useToast } from "@/src/ui";
 import { useLoad } from "@/src/useLoad";
-
-const SAID: Record<"yes" | "no", string> = { yes: "Inscrit", no: "Prévenu, ne vient pas" };
-const said = (a: Answer) => (a ? SAID[a] : "Sans réponse");
 
 export default function RollPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -91,7 +88,7 @@ export default function RollPage() {
                           <Avatar name={p.name} i={i} />
                           <View style={{ flex: 1 }}>
                             <T v="bold">{p.name}</T>
-                            <T v="small">{said(p.answer)}</T>
+                            <T v="small">{answerText(p.answer)}</T>
                           </View>
                           <View style={[s.box, on && { backgroundColor: C.pink, borderColor: C.pink }]}>{on ? <Icon name="check" color={C.white} width={3} /> : null}</View>
                         </Pressable>

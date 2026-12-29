@@ -344,6 +344,43 @@ step("Lina sees her group's program and says she is not coming; then she is", as
   await see(lina, "Seuls les coachs du club");
 });
 
+step("Karim moves several runners at once, for good or for one session", async () => {
+  const tick = (name: string) => karim.getByRole("checkbox", { name, exact: true }).click();
+  await karim.goto(`${SITE}/club`);
+  await btn(karim, "Placer les coureurs").click();
+  await heading(karim, "Placer les coureurs");
+  await tick("Salma");
+  await tick("Karim");
+  await btn(karim, "Déplacer 2 coureurs").click();
+  await btn(karim, "A Rapide").click();
+  await see(karim, "2 coureurs dans le groupe A");
+  await heading(karim, "A, Rapide (2)");
+  await karim.goto(session);
+  await btn(karim, "Groupes de la séance").click();
+  await heading(karim, "A, Rapide (2)");
+  await btn(karim, "Cocher les 2").click();
+  await tick("Lina");
+  await tick("Karim");
+  await btn(karim, "Déplacer 2 coureurs").click();
+  await karim.waitForTimeout(400);
+  await shot(karim, "30-deplacer");
+  await btn(karim, "B2 Tranquille").click();
+  await heading(karim, "B2, Tranquille (2)");
+  await shot(karim, "31-groupes-seance");
+  await tick("Lina");
+  await btn(karim, "Déplacer 1 coureur").click();
+  await btn(karim, "Toutes les séances « Fractionné »").click();
+  await btn(karim, "M Marathon").click();
+  await heading(karim, "M, Marathon (1)");
+  await karim.goto(`${SITE}/club`);
+  await btn(karim, "Placer les coureurs").click();
+  await see(karim, "Fractionné : M");
+  await heading(karim, "B1, Confirmés (1)");
+  await shot(karim, "32-placer");
+  await lina.goto(session);
+  assert.equal(await lina.getByRole("radio", { name: /Marathon/ }).filter({ visible: true }).getAttribute("aria-checked"), "true", "Lina sees her new group");
+});
+
 step("Karim takes attendance on the day and sees who comes", async () => {
   // The day of the session arrives.
   const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);

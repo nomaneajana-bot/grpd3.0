@@ -207,6 +207,11 @@ export function RunForm({ start, clubs, editing, onSave, onClose }: { start: Run
             );
           })}
         </Choice>
+        {coach ? (
+          <T v="small" style={{ marginTop: 10 }}>
+            Chaque coureur est déjà dans son groupe. Pour en déplacer, ouvre la séance une fois publiée.
+          </T>
+        ) : null}
 
         {program ? (
           <>

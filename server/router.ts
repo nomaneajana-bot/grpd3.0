@@ -2,6 +2,7 @@ import { ApiError, makeCtx, type Handler } from "./http";
 import { prisma } from "./prisma";
 import * as account from "./routes/account";
 import * as clubs from "./routes/clubs";
+import * as groups from "./routes/groups";
 import * as runs from "./routes/runs";
 
 const health: Handler = async () => {
@@ -30,13 +31,15 @@ const ROUTES: [string, string, Handler][] = [
   ["POST", "runs/:id/leave", runs.leaveRun],
   ["GET", "runs/:id/roll", runs.getRoll],
   ["POST", "runs/:id/roll", runs.takeRoll],
+  ["POST", "runs/:id/groups", groups.placeForRun],
   ["GET", "clubs", clubs.listClubs],
   ["POST", "clubs", clubs.createClub],
   ["GET", "clubs/:id", clubs.getClub],
   ["PATCH", "clubs/:id", clubs.patchClub],
   ["GET", "clubs/:id/attendance", clubs.getAttendance],
   ["POST", "clubs/:id/request", clubs.requestClub],
-  ["POST", "clubs/:id/group", clubs.chooseGroup],
+  ["POST", "clubs/:id/group", groups.chooseGroup],
+  ["POST", "clubs/:id/groups", groups.placeMembers],
   ["POST", "clubs/:id/leave", clubs.leaveClub],
   ["POST", "clubs/:id/invite", clubs.inviteToClub],
   ["POST", "clubs/:id/members/:user", clubs.manageMember],

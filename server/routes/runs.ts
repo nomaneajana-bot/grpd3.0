@@ -1,4 +1,4 @@
-import { Prisma, type Session, type SessionAttendance } from "@prisma/client";
+import { Prisma, type ClubMembership, type Session, type SessionAttendance } from "@prisma/client";
 import { z } from "zod";
 
 import {
@@ -67,6 +67,17 @@ export function clubGroups(v: unknown): GroupDef[] {
   return own.length ? own : GROUP_DEFS;
 }
 
+type Placed = Pick<ClubMembership, "homeGroupId" | "kindGroups">;
+
+/** Someone's other groups by kind of session, without those the club has removed */
+export const kindGroupsOf = (m: Placed, known: GroupDef[]): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(isObject(m.kindGroups) ? m.kindGroups : {}).filter((e): e is [string, string] => known.some((g) => g.id === e[1])),
+  );
+
+/** The group someone starts in on a kind of session */
+export const groupFor = (m: Placed, kind: string, known: GroupDef[]) => kindGroupsOf(m, known)[kind] ?? m.homeGroupId;
+
 type Grouped = { paceGroups: unknown; club?: { groups: unknown } | null };
 
 const idsOf = (s: Pick<Grouped, "paceGroups">): string[] => {
@@ -99,7 +110,7 @@ const nearest = (id: string | null | undefined, groups: GroupDef[], order: Group
   )[0].id;
 
 /** Puts someone in the run's group closest to theirs */
-function placer(s: Grouped) {
+export function placer(s: Grouped) {
   const groups = groupsOf(s);
   const order = clubGroups(s.club?.groups);
   return (id: string | null | undefined) => nearest(id, groups, order);
@@ -192,7 +203,7 @@ async function load(id: string, viewer: string | null) {
     );
   }
   const staff = member && m.role !== "member";
-  return { s, member, staff, clubGroup: member ? m.homeGroupId : null, canManage: host || staff };
+  return { s, member, staff, clubGroup: member ? groupFor(m, s.typeLabel, clubGroups(s.club?.groups)) : null, canManage: host || staff };
 }
 
 const answerOf = (status?: string): Answer =>
@@ -207,7 +218,7 @@ async function detail(id: string, viewer: string | null): Promise<RunDetail> {
   const names = await namesOf([s.hostUserId, ...s.attendance.map((a) => a.userId)]);
   const base = toSummary(s, names, viewer);
   const place = placer(s);
-  const usual = clubGroup ?? (viewer ? (await prisma.appUser.findUnique({ where: { id: viewer } }))?.paceGroup : null);
+  const usual = mine?.groupId ?? clubGroup ?? (viewer ? (await prisma.appUser.findUnique({ where: { id: viewer } }))?.paceGroup : null);
   return {
     ...base,
     canManage,
@@ -361,7 +372,9 @@ export const createRun: Handler = async (c) => {
         include: { club: { select: { groups: true } } },
       })
     : null;
-  const group = placer({ paceGroups: defs, club: m?.club })(m?.homeGroupId ?? me?.paceGroup);
+  const group = placer({ paceGroups: defs, club: m?.club })(
+    (m && groupFor(m, b.kind ?? "Footing", clubGroups(m.club.groups))) ?? me?.paceGroup,
+  );
   const id = await prisma.$transaction(async (tx) => {
     const made = await tx.session.create({
       data: { ...columns(b, defs), typeLabel: b.kind ?? "Footing", hostUserId: userId, isCustom: true },
@@ -517,7 +530,7 @@ export const leaveRun: Handler = async (c) => {
 };
 
 /** Everyone in the club, plus whoever joined or came without being in it. */
-async function roster(id: string, viewer: string) {
+export async function roster(id: string, viewer: string) {
   const { s, staff } = await load(id, viewer);
   if (!staff || !s.clubId) throw forbidden("Seuls les coachs du club voient les réponses et font l’appel.");
   const [members, rows] = await Promise.all([
@@ -533,26 +546,29 @@ async function roster(id: string, viewer: string) {
   return { s, row, member, ids, open: !s.cancelledAt && (s.dateISO ?? "").slice(0, 10) <= moroccoNow().date };
 }
 
-async function rollOf(id: string, viewer: string): Promise<Roll> {
+export async function rollOf(id: string, viewer: string): Promise<Roll> {
   const { s, row, member, ids, open } = await roster(id, viewer);
   const names = await namesOf([...ids]);
-  const now = clubGroups(s.club?.groups);
+  const known = clubGroups(s.club?.groups);
+  const place = placer(s);
   return {
     id,
     title: s.title,
     date: (s.dateISO ?? "").slice(0, 10),
     time: s.timeMinutes ?? 0,
-    groups: [...now, ...groupsOf(s).filter((g) => !now.some((x) => x.id === g.id))],
+    kind: s.typeLabel,
+    groups: groupsOf(s),
     open,
     taken: Boolean(s.rollAt),
     people: [...ids]
       .map((userId) => {
         const r = row.get(userId);
-        const joined = r?.status === "joined" ? r.groupId : null;
+        const m = member.get(userId);
+        const group = r?.groupId ?? (m ? groupFor(m, s.typeLabel, known) : null);
         return {
           id: userId,
           name: names.get(userId) ?? GONE,
-          group: joined ?? member.get(userId)?.homeGroupId ?? null,
+          group: group && place(group),
           answer: answerOf(r?.status),
           present: r?.present ?? null,
         };

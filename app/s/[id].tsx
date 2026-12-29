@@ -154,6 +154,7 @@ export default function RunPage() {
         {r.staff && !r.cancelled ? (
           <Button small look="sun" icon="check" label={r.date <= today() ? "Faire l’appel" : "Voir les réponses"} style={{ marginTop: 14 }} onPress={() => router.push(`/appel/${r.id}`)} />
         ) : null}
+        {r.staff && !r.cancelled ? <Button small look="plain" icon="club" label="Groupes de la séance" style={{ marginTop: 14 }} onPress={() => router.push(`/groupes/seance/${r.id}`)} /> : null}
 
         {Object.keys(r.program).length ? (
           <Section title="Le programme">

@@ -94,6 +94,7 @@ export type Answer = "yes" | "no" | null;
 export type RollPerson = {
   id: string;
   name: string;
+  /** Their group on this run */
   group: string | null;
   answer: Answer;
   present: boolean | null;
@@ -103,6 +104,7 @@ export type Roll = {
   title: string;
   date: string;
   time: number;
+  kind: string;
   groups: GroupDef[];
   /** From the day of the run onwards */
   open: boolean;
@@ -130,7 +132,7 @@ export type ClubSummary = {
   groups: GroupDef[];
 };
 
-export type ClubPerson = { id: string; name: string; role: ClubRole; group: string | null };
+export type ClubPerson = { id: string; name: string; role: ClubRole; group: string | null; /** Another group for some kinds of session */ byKind: Record<string, string> };
 
 export type ClubDetail = ClubSummary & {
   people: ClubPerson[];
