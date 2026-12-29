@@ -1,81 +1,51 @@
-# GRPD 3.0
+# grpd
 
-A React Native running group session management app built with Expo Router.
+Une app pour courir en groupe : trouver une sortie, choisir son allure, prendre son dossard, la partager, et gérer un club. The web app works from end to end; phone builds come later from the same code.
 
-## Overview
+## Where things are
 
-GRPD 3.0 helps runners browse, join, and create training sessions. Users can manage workout templates, track personal records (PRs), and organize group running sessions with pace-based group assignments.
+| Folder | What it holds |
+|---|---|
+| `app/` | One file per screen (Expo Router). The file path is the address. |
+| `src/` | The look (`theme.ts`, `art.ts`, `ui.tsx`) and the pieces the screens share |
+| `shared/` | Types and dates used by both the app and the server |
+| `server/` | The server: `router.ts` lists every address, `routes/` holds the rules |
+| `api/` | The single Vercel function that calls `server/router.ts` |
+| `prisma/` | Database tables and migrations |
+| `scripts/` | Local server, full walk-through test, Vercel build, icon drawing |
 
-## Key Features
+To change colours or type, edit `src/theme.ts`. The default pace groups are in `shared/types.ts`; each club can set its own in the app. Every picture is drawn in `src/art.ts`.
 
-- **Browse Sessions**: Filter sessions by type, date, pace range, and location
-- **Join Sessions**: Register for sessions and select your pace group
-- **Create Custom Sessions**: Build your own sessions with group pace configurations
-- **Workout Templates**: Create and reuse workout structures (fartlek, series, progressif, etc.)
-- **PR Tracking**: Record and track personal records for various distances and durations
-- **Profile Management**: Store reference paces, VO₂max, weight, and training goals
+`docs/` and `product/` describe the app **before** December 2026. They are kept as records.
 
-## Tech Stack
+## Run it on your computer
 
-- **Framework**: Expo Router (file-based routing)
-- **Language**: TypeScript (strict mode)
-- **Storage**: AsyncStorage (local persistence)
-- **UI**: React Native with custom design system
-- **Platform**: iOS, Android, Web
+You need Node 20 and a local Postgres. Put `DATABASE_URL` in `.env`, then:
 
-## Project Structure
-
-```
-app/
-├── (tabs)/              # Tab navigation (Home, My Sessions, Workouts, Profile)
-├── session/             # Session detail and creation
-├── workout/             # Workout detail and editor
-└── profile/             # Profile settings and PR management
-
-lib/
-├── sessionStore.ts      # User-created sessions
-├── workoutStore.ts      # Workout templates
-├── profileStore.ts      # Runner profile and PRs
-├── sessionLogic.ts      # Session filtering/sorting logic
-├── sessionBuilder.ts    # Session construction from form
-├── runTypes.ts          # Unified run type definitions
-└── dateHelpers.ts       # Date parsing and formatting
-
-components/ui/           # Shared UI components (Card, Chip, etc.)
-constants/ui.ts         # Design tokens (colors, spacing, typography)
+```bash
+npm install
+npx prisma migrate deploy
+npm run serve      # the server, on port 3000
+npm run web        # the app, in a second terminal
 ```
 
-## Development
+## Check it
 
-### Setup
+```bash
+npm run typecheck && npm run lint
+npm test                              # every server rule, allowed and refused
+npm run build:web && npm run e2e      # three people using the built site
+```
 
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
+`npm test` and `npm run e2e` empty the database they use, and refuse to run on anything but a local one.
 
-2. Start the development server:
-   ```bash
-   npx expo start
-   ```
+## Online (Vercel)
 
-### Architecture
+The live build applies database migrations. Preview builds do not, unless their branch sets `TEST_DATABASE=yes` next to its own `DATABASE_URL`. Settings:
 
-See `docs/architecture.md` for detailed architecture documentation.
-
-### Data Storage
-
-- All data is stored locally using AsyncStorage
-- Seed sessions are defined in `lib/sessionData.ts` (SESSION_MAP)
-- User-created sessions, workouts, and profile data persist across app restarts
-
-## Current Status
-
-The app is functional but undergoing refactoring to:
-- Fix broken date filtering
-- Extract business logic from UI components
-- Implement design system
-- Add data validation
-- Remove dead routes
-
-See `docs/architecture.md` and `docs/dead-routes.md` for more details.
+| Name | Needed | For |
+|---|---|---|
+| `DATABASE_URL` | yes | Postgres. Previews should have their own, separate from the live one. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | for emails | Password reset, and notices when a run changes. Without them the app hides or rewords what depends on email. |
+| `PUBLIC_URL` | recommended | The site's address, used in links sent by email |
+| `EXPO_PUBLIC_CONTACT_EMAIL` | recommended | Shown on the terms and privacy pages |

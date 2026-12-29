@@ -1,0 +1,21 @@
+export const ICONS = {
+  back: "M15 5l-7 7 7 7",
+  close: "M6 6l12 12M18 6L6 18",
+  share: "M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M5 12v8h14v-8",
+  home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+  bib: "M4 5h16v14H4zM8 9v6m4-6h4v6h-4z",
+  plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
+  club: "M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-4 3-6 6.5-6s6.5 2 6.5 6M16 4.5a3.5 3.5 0 010 6.5M18 14.5c2.3.8 3.5 2.7 3.5 5.5",
+  me: "M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-4.5 3.5-7 8-7s8 2.5 8 7",
+  go: "M9 5l7 7-7 7",
+  pin: "M12 21s7-6.5 7-12a7 7 0 10-14 0c0 5.5 7 12 7 12zM12 11.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
+  link: "M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1",
+  out: "M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9",
+  bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+  search: "M11 18a7 7 0 100-14 7 7 0 000 14zM16 16l5 5",
+  edit: "M4 20l1-5L16 4l4 4L9 19z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  doc: "M6 3h9l4 4v14H6zM9 12h7M9 16h7",
+} as const;
+export type IconName = keyof typeof ICONS;
