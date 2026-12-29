@@ -36,6 +36,7 @@ export default function EditRun() {
         time: r.time,
         km: r.km,
         kind: KINDS.find((k) => k === r.kind) ?? "Footing",
+        cover: r.cover,
         program: r.program,
         groups: r.groups.map((g) => g.id),
         clubId: r.clubOnly ? (r.club?.id ?? null) : null,

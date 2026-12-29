@@ -57,6 +57,7 @@ const day = (plus: number) => {
   return d.toISOString().slice(0, 10);
 };
 const run = (more: Partial<RunInput> = {}): RunInput => ({
+  cover: null,
   title: "Corniche au lever du soleil",
   place: "Corniche",
   meeting: "Devant le phare",
@@ -402,6 +403,16 @@ const CLUB_GROUPS = [
   { id: "B2", name: "", pace: "" },
   { id: "D", name: "", pace: "" },
 ];
+
+test("runs: a chosen cover, or the automatic one", async () => {
+  const a = await person("Coach Yto");
+  const r = await make(a, { cover: "piste" });
+  assert.equal(r.cover, "piste");
+  const { cover: _, ...old } = run();
+  assert.equal((await api("PATCH", `runs/${r.id}`, old, a)).data.run.cover, "piste", "not sent means not changed");
+  assert.equal((await api("PATCH", `runs/${r.id}`, run(), a)).data.run.cover, null, "back to automatic");
+  assert.equal((await api("POST", "runs", { ...run(), cover: "https://x.test/a.png" }, a)).status, 400);
+});
 
 test("coach: a program for one or several groups, kept clean, and shown to who may see the run", async () => {
   const [a, b, c] = [await person("Coach Ali"), await person("Bouchra"), await person("Celia")];

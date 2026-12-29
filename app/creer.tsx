@@ -49,6 +49,7 @@ export default function NewRun() {
               time: r.time,
               km: r.km,
               kind: KINDS.find((k) => k === r.kind) ?? "Footing",
+              cover: r.cover,
               program: r.program,
               groups: r.groups.map((g) => g.id),
             }

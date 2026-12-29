@@ -1,9 +1,8 @@
 import { Platform } from "react-native";
 
 import { addDays, frDate, frTime, moroccoNow } from "@/shared/time";
-import type { Answer, Part, RunSummary } from "@/shared/types";
+import type { Answer, Cover, Part, RunSummary } from "@/shared/types";
 
-import type { SceneKind } from "./art";
 
 export { addDays, frTime };
 export const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -31,11 +30,15 @@ export function whenShort(date: string) {
   return cap(date < addDays(t, 7) ? part(date, { weekday: "long" }) : part(date, { day: "numeric", month: "long" }));
 }
 
-/** The picture that fits the place, else the time of day */
-export function sceneOf(r: Pick<RunSummary, "place" | "time">): SceneKind {
+/** The chosen cover, else the picture that fits the place, else the time of day */
+export function sceneOf(r: Pick<RunSummary, "place" | "time" | "cover">): Cover {
+  if (r.cover) return r.cover;
   const p = r.place.toLowerCase();
   if (/corniche|plage|phare|ain diab|aïn diab/.test(p)) return "corniche";
-  if (/marina|port/.test(p) || r.time >= 19 * 60) return "marina";
+  if (/stade|piste|vélodrome|velodrome/.test(p)) return "piste";
+  if (/for[êe]t|bouskoura/.test(p)) return "foret";
+  if (/colline|montagne|atlas/.test(p)) return "collines";
+  if (/marina|\bport\b/.test(p) || r.time >= 19 * 60) return "marina";
   return "parc";
 }
 

@@ -31,9 +31,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
 import { messageOf } from "./api";
-import type { SceneKind } from "./art";
 import { ICONS, type IconName } from "./icons";
 import { Scene } from "./Scene";
+import type { Cover } from "@/shared/types";
+
 import { C, colorOf, F, FACES, WIDTH } from "./theme";
 import type { Failure } from "./useLoad";
 
@@ -278,7 +279,7 @@ export const Notice = ({ children }: { children: string }) => (
   </View>
 );
 
-export function Empty({ kind, title, text, action }: { kind: SceneKind; title: string; text: string; action?: ReactNode }) {
+export function Empty({ kind, title, text, action }: { kind: Cover; title: string; text: string; action?: ReactNode }) {
   return (
     <View style={s.empty}>
       <Scene kind={kind} height={170} runners={1} />

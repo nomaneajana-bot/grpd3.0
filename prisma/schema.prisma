@@ -155,6 +155,7 @@ model Session {
   coachPhone       String?
   coachName        String?
   coverImageUrl    String?
+  cover            String?   // One of COVERS. Empty: picked from the place and time
   createdAt        DateTime @default(now())
   workoutId        String?
   isCustom         Boolean  @default(false)

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, type TextInput, View } from "react-native";
 
 import { CITIES, type ClubSummary, GROUP_DEFS, KINDS, type Me, type RunInput } from "@/shared/types";
 
+import { CoverPicker } from "./CoverPicker";
 import { Days } from "./Days";
 import { addDays, kmText, today } from "./format";
 import { C, colorOf, F } from "./theme";
@@ -22,6 +23,7 @@ export const blankRun = (me: Me, club?: ClubSummary): RunInput => ({
   time: 7 * 60,
   km: 8,
   kind: "Footing",
+  cover: null,
   program: {},
   groups: (club?.groups ?? GROUP_DEFS).map((g) => g.id),
   clubId: club?.id ?? null,
@@ -287,6 +289,9 @@ export function RunForm({ start, clubs, editing, onSave, onClose }: { start: Run
           </View>
         )}
 
+      </View>
+      <CoverPicker value={f.cover} place={f.place} time={time ?? f.time} onChange={(cover) => set({ cover })} />
+      <View style={{ paddingHorizontal: 18 }}>
         <View style={{ marginTop: 28 }}>
           <Button label={editing ? "Enregistrer" : "Publier la sortie"} busy={busy} onPress={save} />
           <ErrorText>{error}</ErrorText>

@@ -297,6 +297,10 @@ step("Karim, now coach, publishes a session with a program for several groups, t
   for (const g of ["B2", "D"]) await chip(2, g).click();
   await part(2).getByLabel("Ce qu’il faut courir").fill("6 x 200 m, récupération 1 min 30");
   await fill(karim, "À ne pas oublier", "Eau et gels\nParcours : https://connect.garmin.com/modern/course/1");
+  const cover = (name: string) => karim.getByRole("radiogroup", { name: "Couverture" }).getByRole("radio", { name, exact: true });
+  assert.equal(await cover("Automatique").getAttribute("aria-checked"), "true");
+  await cover("Collines").click();
+  await cover("Automatique").scrollIntoViewIfNeeded();
   await shot(karim, "24-seance");
   await btn(karim, "Publier la sortie").click();
   await heading(karim, "Partage la sortie");
@@ -309,6 +313,7 @@ step("Karim, now coach, publishes a session with a program for several groups, t
   await heading(karim, "Nouvelle sortie");
   assert.equal(await karim.getByLabel("Nom de la sortie").inputValue(), "Piste du mardi");
   assert.equal(await part(1).getByLabel("Distance en km").inputValue(), "12,5");
+  assert.equal(await cover("Collines").getAttribute("aria-checked"), "true", "the cover is copied too");
   await part(1).getByLabel("Ce qu’il faut courir").fill("10 x 400 m, récupération 1 min");
   await btn(karim, "Publier la sortie").click();
   await heading(karim, "Partage la sortie");

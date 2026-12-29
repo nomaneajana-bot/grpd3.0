@@ -3,6 +3,10 @@
 export const GROUPS = ["A", "B", "C", "D"] as const;
 export type Group = (typeof GROUPS)[number];
 
+/** The drawings a run can have as its cover */
+export const COVERS = ["corniche", "marina", "parc", "piste", "foret", "collines"] as const;
+export type Cover = (typeof COVERS)[number];
+
 /** A training group. The id is short because it is what the coloured tag shows. */
 export type GroupDef = { id: string; name: string; pace: string };
 
@@ -60,6 +64,8 @@ export type RunSummary = {
   time: number;
   km: number;
   kind: string;
+  /** Null: the app picks one from the place and time */
+  cover: Cover | null;
   program: Program;
   groups: GroupDef[];
   counts: Record<string, number>;
@@ -149,6 +155,7 @@ export type RunInput = {
   time: number;
   km: number;
   kind: Kind;
+  cover: Cover | null;
   program: Program;
   /** Group ids */
   groups: string[];

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import {
   CITIES,
+  COVERS,
   GROUPS,
   KINDS,
   type Answer,
@@ -155,6 +156,7 @@ export function toSummary(s: Row, names: Map<string, string>, viewer: string | n
     time: s.timeMinutes ?? 0,
     km: s.estimatedDistanceKm,
     kind: s.typeLabel,
+    cover: COVERS.find((x) => x === s.cover) ?? null,
     program: programOf(s.program),
     groups,
     counts,
@@ -252,6 +254,7 @@ const input = z.object({
   groups: groupIds.min(1, "Choisis au moins un groupe d’allure."),
   clubId: z.string().min(1).nullable(),
   kind: z.enum(KINDS, { message: "Choisis un type de séance." }).optional(),
+  cover: z.enum(COVERS, { message: "Choisis une couverture de la liste." }).nullable().optional(),
   program: z
     .object({
       all: text.optional(),
@@ -289,6 +292,7 @@ const columns = (b: z.infer<typeof input>, defs: GroupDef[]) => ({
   recommendedGroupId: nearest(null, defs, defs),
   paceGroups: defs,
   typeLabel: b.kind,
+  cover: b.cover,
   program: programColumn(b),
   clubId: b.clubId,
   visibility: b.clubId ? ("members" as const) : ("public" as const),
